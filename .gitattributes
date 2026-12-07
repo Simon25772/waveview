@@ -1,0 +1,4 @@
+# Simulator files and reference transcripts are inputs to byte-level comparisons.
+tests/reference/** -text
+tests/fixtures/** -text
+native/tests/fixtures/** -text

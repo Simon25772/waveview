@@ -1,8 +1,11 @@
 //! Run against a mapped Tk window, or under Xvfb with a Tk-enabled Tcl install.
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path, process::Command, sync::Mutex};
+// Tk key events target the focused application on the shared X server.
+static DISPLAY: Mutex<()> = Mutex::new(());
 #[test]
 #[ignore = "requires a graphical Tk display"]
 fn b04_band_delay_and_swept_difference() {
+    let _display = DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
     let reference = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../tests/reference")
         .canonicalize()
@@ -44,6 +47,7 @@ after 10 sx_exit"#,
 #[test]
 #[ignore = "requires a graphical Tk display"]
 fn preference_changes_reach_live_window_and_keys() {
+    let _display = DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
     let reference = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../tests/reference/ramp.raw")
         .canonicalize()
@@ -98,6 +102,7 @@ sx_exit
 #[test]
 #[ignore = "requires a graphical Tk display"]
 fn console_runs_commands_in_the_current_view() {
+    let _display = DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let script = tmp.path().join("console.tcl");
     std::fs::write(&script, r#"
