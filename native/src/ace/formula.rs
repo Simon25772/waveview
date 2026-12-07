@@ -1,8 +1,11 @@
 //! A real-valued trace and scalar calculator. Expressions borrow source samples until an operation writes them.
+mod advanced;
+pub(super) mod catalog_eye;
 mod converter;
 mod curves;
 pub(super) mod digital;
 mod power;
+mod radio;
 mod spectral;
 mod sweep;
 mod timing;
@@ -16,8 +19,14 @@ pub(super) struct Trace<'a> {
     pub y: Cow<'a, [f64]>,
     pub unit: &'a str,
 }
+#[derive(Default, Clone)]
+pub(super) struct Attributes {
+    pub point_ids: Option<Vec<f64>>,
+    pub carrier: Option<f64>,
+}
 #[derive(Clone)]
 pub(super) enum Value<'a> {
+    Eye(std::rc::Rc<catalog_eye::CatalogEye>),
     Real(f64),
     Complex(f64, f64),
     ComplexWave(Trace<'a>, Trace<'a>),
@@ -26,6 +35,7 @@ pub(super) enum Value<'a> {
     Family(Vec<(Vec<(String, f64)>, Self)>),
     Logic(digital::Logic<'a>),
     Wave(Trace<'a>),
+    Annotated(Trace<'a>, Attributes),
 }
 type Calc<'a> = Result<Value<'a>, String>;
 
@@ -89,6 +99,12 @@ impl<'a> Trace<'a> {
 }
 
 impl<'a> Value<'a> {
+    fn plain(self) -> Self {
+        match self {
+            Self::Annotated(w, _) => Self::Wave(w),
+            other => other,
+        }
+    }
     fn scalar(self) -> Result<f64, String> {
         match self {
             Self::Real(x) => Ok(x),
@@ -96,14 +112,14 @@ impl<'a> Value<'a> {
         }
     }
     fn map(self, f: impl Fn(f64) -> f64) -> Calc<'a> {
-        match self {
+        match self.plain() {
             Self::Real(x) => Ok(Self::Real(f(x))),
             Self::Wave(w) => Ok(Self::Wave(w.map(f))),
             _ => Err("function expects a real argument".into()),
         }
     }
     fn zip(self, rhs: Self, f: impl Fn(f64, f64) -> f64) -> Calc<'a> {
-        match (self, rhs) {
+        match (self.plain(), rhs.plain()) {
             (Self::Real(a), b) => b.map(|y| f(a, y)),
             (a, Self::Real(b)) => a.map(|x| f(x, b)),
             (Self::Wave(mut a), Self::Wave(b)) => {
@@ -270,9 +286,49 @@ fn function<'a>(op: &str, mut args: Vec<Value<'a>>) -> Calc<'a> {
     if args.is_empty() {
         return Err(format!("{op} needs arguments"));
     }
-    let a = args.remove(0);
+    let first = args.remove(0);
+    if catalog_eye::supports(op) {
+        return catalog_eye::apply(op, first.plain(), args);
+    }
+    if matches!(op, "dbc2v2" | "v2todbc") {
+        if !args.is_empty() {
+            return Err("carrier normalization takes a single waveform".into());
+        }
+        let Value::Annotated(w, attr) = first else {
+            return Err("source lacks a positive carrier magnitude".into());
+        };
+        let carrier = attr
+            .carrier
+            .ok_or("source lacks a positive carrier magnitude")?;
+        let db = 20. * carrier.log10();
+        if op == "v2todbc" && w.y.iter().any(|&y| y < 0.) {
+            return Err("squared voltage spectrum contains negative values".into());
+        }
+        return Ok(Value::Wave(w.map(|v| {
+            if op == "dbc2v2" {
+                10f64.powf((v + db) / 10.)
+            } else {
+                10. * v.log10() - db
+            }
+        })));
+    }
+    let a = first.plain();
+    for v in &mut args {
+        if matches!(v, Value::Annotated(..)) {
+            *v = std::mem::replace(v, Value::Missing).plain();
+        }
+    }
     if let Value::Family(rows) = a {
+        if matches!(op, "improd" | "get_harmonic_freq" | "signalatfreq") {
+            return advanced::harmonic::project(op, rows, args);
+        }
         return sweep::apply(op, rows, args);
+    }
+    if analysis::rf::circles::is_direct(op) {
+        return radio::direct(op, a, args);
+    }
+    if advanced::supports(op) {
+        return advanced::call(op, a, args);
     }
     if timing::supports(op) {
         return timing::apply(op, a, args);
@@ -727,6 +783,35 @@ impl<'s, 'a> Parser<'s, 'a> {
             }
             if !named.is_empty() {
                 let keys: &[&str] = match name.to_ascii_lowercase().as_str() {
+                    "create_eye" => &[
+                        "signal",
+                        "trigger_signal",
+                        "eye_width",
+                        "user_width",
+                        "trigger_period",
+                        "start_i",
+                        "stop_i",
+                        "start_t",
+                        "stop_t",
+                        "phase",
+                        "data_rate",
+                    ],
+                    "eye_mask" => &[
+                        "eye",
+                        "width",
+                        "height",
+                        "x1",
+                        "absolute",
+                        "lower_bound",
+                        "upper_bound",
+                        "center",
+                    ],
+                    "measure_eyesize" | "measure_aperture" => {
+                        &["eye", "vref", "dc", "ac", "return_type"]
+                    }
+                    "measure_eyeopen" => {
+                        &["eye", "opening_type", "accuracy", "vref", "return_type"]
+                    }
                     "bw3db" => &["wave", "type", "topline", "percent"],
                     "bw" => &["wave", "bound", "type", "topline", "percent"],
                     "histo" => &["wave", "bins", "min", "max", "type"],
@@ -763,7 +848,11 @@ impl<'s, 'a> Parser<'s, 'a> {
                     .collect::<Result<Vec<_>, _>>()?;
                 return (self.rf)(&op.to_ascii_lowercase(), &params);
             }
-            return function(&name.to_ascii_lowercase(), args);
+            let op = name.to_ascii_lowercase();
+            if advanced::harmonic::vri_op(&op) {
+                return advanced::harmonic::vri(&op, args, &self.lookup);
+            }
+            return function(&op, args);
         }
         match name {
             "pi" | "PI" => Ok(Value::Real(std::f64::consts::PI)),
@@ -792,28 +881,7 @@ pub(super) fn evaluate<'a>(
     Ok(result)
 }
 
-pub(super) fn rf_value<'a>(
-    net: analysis::rf::NetworkInputs<'a>,
-    op: &str,
-    args: &[f64],
-) -> Calc<'a> {
-    let (r, i) = analysis::rf::evaluate(net.source, net.refs, net.columns, op, args)?;
-    let re = Trace {
-        x: Cow::Borrowed(net.axis),
-        y: r.into(),
-        unit: "Hz",
-    };
-    if i.iter().all(|v| *v == 0.0) {
-        Ok(Value::Wave(re))
-    } else {
-        let im = Trace {
-            x: Cow::Borrowed(net.axis),
-            y: i.into(),
-            unit: "Hz",
-        };
-        Ok(Value::ComplexWave(re, im))
-    }
-}
+pub(super) use radio::rf_value;
 /// Format to significant decimal digits and preserve very small or large values.
 pub(super) fn general(value: f64, digits: usize) -> String {
     if value == 0.0 {

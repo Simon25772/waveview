@@ -1,0 +1,112 @@
+v_abstol = .05
+v_reltol=0
+alias out v(out)
+rule baseline begin
+master ref.raw
+use_sim_steps
+show_diff
+show_maxmin
+end
+rule grid begin
+master ref.raw
+x_values 1.5n,2n,2.5n
+end
+rule mapping begin
+master ref.raw
+mapfile "map names.txt"
+end
+rule edge begin
+master ref.raw
+ref_clock v(in) rise
+ref_threshold 2
+end
+rule glitch begin
+master ref.raw
+t_tol .1n
+end
+rule adc begin
+master ref.raw
+use_a2d_always
+a2d_threshold .65
+end
+rule gated begin
+master ref.raw
+when v(in) == 2
+end
+rule logic begin
+master bus.vcd
+end
+rule masked begin
+master bus.vcd
+ignorex
+ignorez
+end
+rule bound begin
+lower_bound .1
+upper_bound 1.2
+end
+rule envelope begin
+master ref.raw
+bound_sig1 v(in)
+bound_sig2 v(out)
+end
+rule pattern begin
+pattern_check 010
+end
+rule monotone begin
+monotonicity_check
+end
+check begin
+target changed.raw
+signal *
+rule baseline
+end
+check begin
+target changed.raw
+signal out
+rule grid
+rule edge
+rule glitch
+rule adc
+rule gated
+end
+check begin
+target changed.raw
+signal out
+time_range 1n,2n
+rule mapping
+end
+check begin
+target changed.raw
+signal out
+start 1n
+stop 3n
+step .5n
+v_reltol +0.8
+rule baseline
+end
+check begin
+target changed.raw
+signal out
+v_reltol -0.1
+report_vio_sig_only
+rule baseline
+end
+check begin
+target changed.vcd
+signal top/lane[2:0]
+rule logic
+rule masked
+end
+check begin
+target changed.raw
+rule bound
+signal v(in)
+rule envelope
+rule monotone
+end
+check begin
+target bus.vcd
+signal top/a
+rule pattern
+end

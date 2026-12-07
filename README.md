@@ -17,9 +17,31 @@ native/target/release/waveview-rust tests/reference/ramp.raw
 
 在一次 FourStar SSH/X11 对比中，显示同一个 RAW 文件的前四路信号，每路 1,000,001 点，绘图区宽 760 像素。连续缩放 12 次，含 Tk 画布更新和 X11 同步，v0.5.0 的单帧中位数为 582 ms，Rust 版为 91 ms。网络、显示服务器和数据密度均会影响结果。可用仓库的基准程序在自己的连接上复测。[X11 对比基准](native/benchmarks/x11_compare.py)
 
-运行 `cargo test --locked --manifest-path native/Cargo.toml` 可检查导入、会话和图形操作，并把支持的 ACE 脚本输出与原版结果比较。ACE 测试和批处理需要 Tcl 8.6 或 9。用 `WAVEVIEW_TCL_LIBRARY` 可指定动态库，用 `WAVEVIEW_WISH` 可选择 X11 的 wish。Windows 使用系统 OpenGL 驱动。Linux 发布包依赖系统桌面库，SSH 转发还需可用的 Tk。v0.5.0 的商业联动、部分 ACE GUI 命令、专项分析和所有 SX 面板属性仍需在 Rust 版逐项验收。[原版 ACE 对照](native/tests/ace_reference.rs)
+Rust 桌面版支持分屏联动、双游标、计算器、PWL 激励编辑、FFT、眼图和 RF 绘图。可导出 CSV、MATLAB v4、RAW、VCD、PWL 和 SVG、PDF、PNG、JPEG 等图形文件。macOS 发行包包含 Tcl/Tk，Windows 需解压整个目录，Linux 远程显示依赖系统 Tk。Perl 脚本使用本机的 Perl 解释器。
 
-## 下载和运行
+| 常用入口 | 命令 |
+| --- | --- |
+| 打开波形或会话 | `waveview-rust -wf results.raw` 或 `waveview-rust -x project.wvs` |
+| Tcl 图形控制台 | `waveview-rust -console -wf results.raw` |
+| Tcl 批处理 / 图形脚本 | `waveview-rust -ace_no_gui measure.tcl -ace_cmd_arg results.raw` 或 `waveview-rust -ace_gui display.tcl` |
+| Perl 批处理 / 图形脚本 | `waveview-rust -ace_perl_no_gui measure.pl` 或 `waveview-rust -ace_perl_gui display.pl` |
+| 对比并生成报告 | `waveview-rust -compare checks.rule report.csv --fail-on-diff` |
+| 使用已授权的本机工具生成 WDF | `waveview-rust -c --vendor-local results.raw` |
+
+对照 b04 实际运行原版得到的结果，49 个 Tcl 脚本有 48 个通过逐字或数值容差比较。剩余的 `catalog_eye.tcl` 可完整运行，22 行中有 7 行与 b04 逐字一致；抖动、眼宽和眼罩判定等仍有差异。另已验证 Perl 原版回归和 FourStar 上的实际 X11 窗口操作。该统计限于这些脚本。商业 EDA 联动、未覆盖的 SX 属性和旧版专题工作流仍需独立验收。[数值回归](native/tests/ace_reference.rs) · [图形回归](native/tests/ace_gui_reference.rs) · [交互与测量回归](native/tests/ace_graph_metrics.rs)
+
+在仓库根目录执行以下命令可运行 Rust 测试。第二行需要可用的桌面显示或 Linux 的 Xvfb。通过 `WAVEVIEW_TCL_LIBRARY` 可选择 Tcl 8.6 或 9 的动态库，`WAVEVIEW_WISH` 可选择 Linux 图形终端使用的 wish。
+
+```sh
+cargo test --release --locked --manifest-path native/Cargo.toml
+cargo test --release --locked --manifest-path native/Cargo.toml -- --ignored
+```
+
+## 下载 Rust 预发布版
+
+从 [Rust 0.6.0-alpha.1 发行页](https://github.com/Simon25772/waveview/releases/tag/v0.6.0-alpha.1) 选择平台。macOS 有 Apple 芯片和 Intel 两个包，解压后打开 `Waveform Studio Rust.app`。Windows x64 解压后运行 `waveview-rust.exe`。Linux x86-64 解压后进入目录执行 `./waveview-rust`。macOS 包使用 ad-hoc 签名。
+
+## 下载和运行 v0.5.0
 
 在 [GitHub Releases](https://github.com/Simon25772/waveview/releases) 下载对应系统的发行包。打开应用会显示一个混合信号示例。双击左侧信号即可添加曲线，也可以从「文件 → 打开波形…」选择自己的 RAW、VCD 或 HSPICE 结果。
 

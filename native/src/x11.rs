@@ -14,6 +14,8 @@ use std::{
     process::{Command, Stdio},
 };
 
+mod pwl;
+mod stateye;
 const LEFT: f64 = 128.;
 const COLORS: [&str; 8] = [
     "#61d6a7", "#ffc874", "#7ebaff", "#e897c8", "#a3dc82", "#e38c66", "#afa7f7", "#85d1e2",
@@ -162,7 +164,7 @@ fn draw_logic(
     axis: Axis,
     radix: Radix,
 ) {
-    if s.x.is_empty() {
+    if s.x.is_empty() || values.is_empty() {
         return;
     }
     let map = |t: f64| LEFT + width * axis.fraction(t).clamp(0., 1.);
@@ -253,6 +255,7 @@ struct Viewer {
     height: f64,
     comparison: Option<session::Comparison>,
     snap: bool,
+    pwl: Option<pwl::Draft>,
 }
 impl Viewer {
     fn open(&mut self, path: &Path) -> Result<(), String> {
@@ -278,6 +281,7 @@ impl Viewer {
                 p.derivation = tab.derivation;
                 plots.push(p);
             }
+            self.pwl = None;
             self.plots = plots;
             self.active = state.active;
             self.comparison = state.comparison;
@@ -291,6 +295,27 @@ impl Viewer {
             self.plots
                 .extend(more.into_iter().map(|d| Plot::new(d, Some(path.clone()))));
         }
+        Ok(())
+    }
+    fn add_derived(&mut self, base: usize, index: usize, op: Transform) -> Result<(), String> {
+        let p = &self.plots[base];
+        let result = tools::transform(&p.data, index, op.clone())?;
+        let mut recipe = p.derivation.clone().unwrap_or_else(|| Derivation {
+            plot: p.data.name.clone(),
+            steps: vec![],
+        });
+        recipe.steps.push(Step {
+            signal: p.data.signals[index].name.clone(),
+            op: op.clone(),
+        });
+        let mut plot = Plot::new(result, p.path.clone());
+        if matches!(op, Transform::Eye(_)) {
+            plot.shown = (0..plot.data.signals.len()).collect();
+            plot.overlay = true;
+        }
+        plot.derivation = Some(recipe);
+        self.active = self.plots.len();
+        self.plots.push(plot);
         Ok(())
     }
     fn lists(&self, out: &mut String) {
@@ -339,7 +364,7 @@ impl Viewer {
             )
             .unwrap();
         } else {
-            writeln!(out, "setrf Waveform Reflection 50 auto {}", "{}").unwrap();
+            writeln!(out, "setrf Waveform Reflection 50 auto {{}}").unwrap();
         }
         writeln!(
             out,
@@ -607,6 +632,9 @@ impl Viewer {
         let num = |i| arg(i)?.parse::<f64>().map_err(|e| e.to_string());
         match arg(0)? {
             "ready" => self.lists(out),
+            "console" => {
+                crate::ace::open_console_window(self.plots[self.active].path.as_deref())?;
+            }
             "open" => {
                 self.open(Path::new(arg(1)?))?;
                 self.lists(out);
@@ -618,6 +646,7 @@ impl Viewer {
                     self.lists(out);
                 }
             }
+            "stateye" => stateye::render(&self.plots, self.active, args, out)?,
             "rf" => {
                 let p = &mut self.plots[self.active];
                 if arg(1)? == "Waveform" {
@@ -705,8 +734,12 @@ impl Viewer {
                 .unwrap();
                 return Ok(());
             }
+            "pwledit" => {
+                if !self.pwl_event(args, out)? {
+                    return Ok(());
+                }
+            }
             "transform" => {
-                let p = &self.plots[self.active];
                 let index = arg(1)?.parse::<usize>().map_err(|_| "请选择信号")?;
                 let op = match arg(2)? {
                     "eq" => Transform::Equation(arg(3)?.into()),
@@ -717,23 +750,7 @@ impl Viewer {
                     "integ" => Transform::Integral,
                     _ => return Err("未知分析".into()),
                 };
-                let result = tools::transform(&p.data, index, op.clone())?;
-                let mut recipe = p.derivation.clone().unwrap_or_else(|| Derivation {
-                    plot: p.data.name.clone(),
-                    steps: vec![],
-                });
-                recipe.steps.push(Step {
-                    signal: p.data.signals[index].name.clone(),
-                    op: op.clone(),
-                });
-                let mut plot = Plot::new(result, p.path.clone());
-                if matches!(op, Transform::Eye(_)) {
-                    plot.shown = (0..plot.data.signals.len()).collect();
-                    plot.overlay = true;
-                }
-                plot.derivation = Some(recipe);
-                self.active = self.plots.len();
-                self.plots.push(plot);
+                self.add_derived(self.active, index, op)?;
                 self.lists(out);
             }
             "compare" => {
@@ -832,13 +849,22 @@ impl Viewer {
                 .write(path)?;
                 return Ok(());
             }
-            "mat" | "svg" | "csv" => {
+            "mat" | "svg" | "csv" | "raw" | "pwl" | "vcd" => {
                 let path = Path::new(arg(1)?);
                 session::check_destination(
                     path,
                     self.plots.iter().filter_map(|p| p.path.as_deref()),
                 )?;
                 let p = &self.plots[self.active];
+                if matches!(arg(0)?, "raw" | "vcd" | "pwl") {
+                    let single = if arg(0)? == "pwl" {
+                        Some([arg(2)?.parse::<usize>().map_err(|_| "请选择信号")?])
+                    } else {
+                        None
+                    };
+                    let ids = single.as_ref().map_or(p.shown.as_slice(), |v| v.as_slice());
+                    return io::write_traces(path, &p.data, ids, arg(0)?);
+                }
                 if arg(0)? == "mat" {
                     return session::atomic_write(path, |f| io::write_mat(f, &p.data, &p.shown));
                 }
@@ -872,6 +898,7 @@ impl Viewer {
                     }
                     "fit" if p.rf.is_some() => {
                         p.rf.as_mut().unwrap().radius = None;
+                        writeln!(out, "set ::rfradius auto").unwrap();
                         p.change_range(p.full);
                     }
                     "zoom" if p.rf.is_some() => {
@@ -886,6 +913,7 @@ impl Viewer {
                         let radius = chart.radius * num(2)?;
                         if radius.is_finite() && radius > 0. {
                             p.rf.as_mut().unwrap().radius = Some(radius);
+                            writeln!(out, "set ::rfradius {radius}").unwrap();
                         }
                     }
                     "pan" | "box" | "pick" if p.rf.is_some() => return Ok(()),
@@ -1052,6 +1080,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<(), String> {
         height: 600.,
         comparison: None,
         snap: false,
+        pwl: None,
     };
     for path in paths {
         viewer.open(&path)?;

@@ -7,11 +7,14 @@ publish = false
 
 [features]
 default = ["desktop"]
-desktop = ["dep:eframe", "dep:rfd", "dep:glob"]
+desktop = ["dep:eframe", "dep:rfd"]
 
 [dependencies]
-glob = { version = "0.3", optional = true }
+glob = "0.3"
 rustfft = "6"
+resvg = { version = "0.45.1", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
+svg2pdf = { version = "0.13", default-features = false, features = ["text"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
 libloading = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

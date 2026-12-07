@@ -1,14 +1,17 @@
 mod ace;
 mod analysis;
+mod compare;
 mod demo;
 mod export;
 #[cfg(feature = "desktop")]
 mod gui;
 mod io;
 mod measurements;
+mod pwl;
 mod render;
 mod session;
 mod tools;
+mod wdf_batch;
 mod x11;
 
 use std::path::{Path, PathBuf};
@@ -54,6 +57,19 @@ fn run() -> Result<(), String> {
     let mut paths = Vec::new();
     let mut use_x11 = false;
     let mut ace_script = None;
+    let mut ace_gui = false;
+    let mut perl = false;
+    let mut console = false;
+    let mut view_session = None;
+    let mut comparison = None;
+    let mut fail_on_diff = false;
+    let mut convert = false;
+    let mut mode = None;
+    let mut current_tol = None;
+    let mut voltage_tol = None;
+    let mut vendor_local = false;
+    let mut vendor_host = None;
+    let mut preferences = None;
     let mut argument = String::new();
     while let Some(arg) = args.next() {
         match arg.to_str() {
@@ -62,11 +78,66 @@ fn run() -> Result<(), String> {
                 return Ok(());
             }
             Some("-h" | "--help") => {
-                println!("waveview-rust [--x11] [FILE ...]\nwaveview-rust -ace_no_gui SCRIPT [-ace_cmd_arg ARG]\nwaveview-rust --bench FILE");
+                println!("waveview-rust [--x11] [-console] [-wf FILE] [-x SESSION] [FILE ...]\nwaveview-rust (-ace_gui | -ace_no_gui | -ace_perl_gui | -ace_perl_no_gui) SCRIPT [-ace_cmd_arg ARG] [-spxrc FILE]\nwaveview-rust -compare RULE [REPORT.csv] [--fail-on-diff]\nwaveview-rust -c (--vendor-local | --vendor-ssh HOST) [-r 0|1|2] [-ri TOL] [-rv TOL] FILE ...\nwaveview-rust --bench FILE");
                 return Ok(());
             }
+            Some("-wf") => paths.push(PathBuf::from(
+                args.next().ok_or("-wf requires a waveform file")?,
+            )),
+            Some("-x") => {
+                view_session = Some(PathBuf::from(
+                    args.next().ok_or("-x requires a session file")?,
+                ))
+            }
+            Some("-console") => console = true,
+            Some("-c") => convert = true,
+            Some("-r") => {
+                let raw = args.next().ok_or("-r requires a compression mode")?;
+                mode = Some(
+                    raw.to_str()
+                        .ok_or("invalid mode")?
+                        .parse::<u8>()
+                        .map_err(|_| "invalid compression mode")?,
+                );
+            }
+            Some("-ri") => {
+                current_tol = Some(
+                    args.next()
+                        .ok_or("-ri requires a tolerance")?
+                        .into_string()
+                        .map_err(|_| "invalid tolerance")?,
+                )
+            }
+            Some("-rv") => {
+                voltage_tol = Some(
+                    args.next()
+                        .ok_or("-rv requires a tolerance")?
+                        .into_string()
+                        .map_err(|_| "invalid tolerance")?,
+                )
+            }
+            Some("--vendor-local") => vendor_local = true,
+            Some("--vendor-ssh") => {
+                vendor_host = Some(
+                    args.next()
+                        .ok_or("--vendor-ssh requires a host")?
+                        .into_string()
+                        .map_err(|_| "invalid SSH host")?,
+                )
+            }
+            Some("-compare") => {
+                comparison = Some(PathBuf::from(
+                    args.next().ok_or("-compare requires a rule file")?,
+                ))
+            }
+            Some("--fail-on-diff") => fail_on_diff = true,
             Some("--x11") => use_x11 = true,
-            Some("-ace_no_gui") => {
+            Some("-spxrc") => preferences = Some(args.next().ok_or("missing preferences file")?),
+            Some(
+                mode @ ("-ace_no_gui" | "-ace_gui" | "-ace_perl_no_gui" | "-ace_perl_gui" | "-tcl"),
+            ) => {
+                ace_gui = !mode.ends_with("_no_gui");
+                perl = mode.starts_with("-ace_perl_");
                 ace_script = Some(PathBuf::from(args.next().ok_or("missing script name")?))
             }
             Some("-ace_cmd_arg") => {
@@ -89,8 +160,72 @@ fn run() -> Result<(), String> {
             _ => paths.push(PathBuf::from(arg)),
         }
     }
+    if convert {
+        if vendor_local == vendor_host.is_some()
+            || paths.is_empty()
+            || ace_script.is_some()
+            || comparison.is_some()
+            || view_session.is_some()
+            || console
+        {
+            return Err("usage: -c (--vendor-local | --vendor-ssh HOST) [-r MODE] [-ri TOL] [-rv TOL] FILE ...".into());
+        }
+        for path in &paths {
+            let output = wdf_batch::convert(
+                path,
+                mode.unwrap_or(0),
+                current_tol.as_deref(),
+                voltage_tol.as_deref(),
+                vendor_host.as_deref(),
+            )?;
+            println!("{}", output.display());
+        }
+        return Ok(());
+    }
+    if vendor_host.is_some()
+        || vendor_local
+        || mode.is_some()
+        || current_tol.is_some()
+        || voltage_tol.is_some()
+    {
+        return Err("vendor and compression options require -c".into());
+    }
+    if let Some(rule) = comparison {
+        if paths.len() > 1 || console || view_session.is_some() || ace_script.is_some() {
+            return Err("usage: -compare RULE [REPORT.csv] [--fail-on-diff]".into());
+        }
+        let status = compare::run(&rule, paths.first().map(PathBuf::as_path), fail_on_diff)?;
+        if status != 0 {
+            std::process::exit(status);
+        }
+        return Ok(());
+    }
+    if fail_on_diff {
+        return Err("--fail-on-diff requires -compare".into());
+    }
+    if let Some(session) = view_session {
+        paths.insert(0, session);
+    }
+    if let Some(rc) = preferences {
+        std::env::set_var("WAVEVIEW_SPXRC", rc);
+    }
     if let Some(script) = ace_script {
-        return ace::run(&script, &argument);
+        let status = if perl {
+            ace::perl::run(&script, &argument, ace_gui)
+        } else {
+            ace::run(&script, &argument, ace_gui)
+        }?;
+        if status != 0 {
+            std::process::exit(status);
+        }
+        return Ok(());
+    }
+    if console {
+        let status = ace::console(&paths, &argument)?;
+        if status != 0 {
+            std::process::exit(status);
+        }
+        return Ok(());
     }
     if use_x11 || cfg!(target_os = "linux") && std::env::var_os("SSH_CONNECTION").is_some() {
         return x11::run(paths);

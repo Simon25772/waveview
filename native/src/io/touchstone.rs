@@ -310,7 +310,7 @@ pub(super) fn read(data: &str, ext: &str) -> Result<Vec<Dataset>, String> {
             .map(|(n, y)| analog(n.into(), &x, y))
             .collect();
         out.push(Dataset {
-            name: "噪声参数".into(),
+            name: format!("噪声参数 · {z} Ω"),
             unit: "Hz".into(),
             signals,
         });

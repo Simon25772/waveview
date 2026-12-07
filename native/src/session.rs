@@ -290,7 +290,19 @@ impl Session {
                 }
                 candidates.first().copied()
             } else {
-                source.iter().find(|d| d.name == base_name)
+                if let Some(exact) = source.iter().find(|d| d.name == base_name) {
+                    Some(exact)
+                } else {
+                    // Earlier releases did not add saved port impedances to custom WVS plot titles.
+                    let mut candidates = source.iter().filter(|d| {
+                        crate::analysis::rf::unqualified_title(&d.name).as_deref() == Some(base_name)
+                    });
+                    let found = candidates.next();
+                    if candidates.next().is_some() {
+                        return Err(format!("旧会话的射频数据集名称不唯一：{base_name}"));
+                    }
+                    found
+                }
             };
             let mut data = base
                 .ok_or_else(|| {
@@ -379,7 +391,7 @@ impl Session {
     }
 }
 
-fn relative_to(src: &Path, dir: &Path) -> Option<PathBuf> {
+pub(crate) fn relative_to(src: &Path, dir: &Path) -> Option<PathBuf> {
     let parts: Vec<_> = src.components().collect();
     let base: Vec<_> = dir.components().collect();
     let shared = parts.iter().zip(&base).take_while(|(a, b)| a == b).count();
@@ -433,7 +445,7 @@ pub fn atomic_write(
     result.map_err(|e| e.to_string())
 }
 
-fn words(line: &str) -> Result<Vec<String>, String> {
+pub(crate) fn words(line: &str) -> Result<Vec<String>, String> {
     let mut iter = line.chars().peekable();
     let mut result = vec![];
     let mut token = String::new();
@@ -735,4 +747,34 @@ mod tests {
         assert_eq!(v.get(0), Some("xz"));
         assert_eq!(after[0].unit, "ns");
     }
+    #[test]
+    fn old_wvr_resolves_unique_unqualified_rf_title() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("archive.wvs");
+        let saved = dir.path().join("old.wvr");
+        let run = |z: f64| {
+            serde_json::json!({"name":"experiment","unit":"Hz","start":1.0,"end":2.0,
+                "axes":[[1.,2.]],"traces":[["p","analog",0,[0.,1.]]],"port_impedances":[z,z],
+                "view":{"left":1.0,"right":2.0,"selected":[0],"cursors":[null,null]}})
+        };
+        let write = |runs: Vec<serde_json::Value>| {
+            fs::write(
+                &source,
+                serde_json::to_vec(&serde_json::json!({"version":1,"active":0,"runs":runs})).unwrap(),
+            )
+            .unwrap()
+        };
+        write(vec![run(75.0)]);
+        let (mut state, _) = open(&source).unwrap();
+        state.tabs[0].plot = "experiment".into();
+        state.write(&saved).unwrap();
+        let (_, data) = open(&saved).unwrap();
+        assert_eq!(
+            crate::analysis::rf::references(&data[0].name),
+            Some([75.; 2])
+        );
+        write(vec![run(75.), run(25.)]);
+        assert!(open(&saved).unwrap_err().contains("不唯一"));
+    }
+
 }

@@ -1,5 +1,6 @@
 //! Power-wave network conversions with separate, positive real reference impedances at both ports.
-use crate::io::{Dataset, Signal, Values};
+pub mod circles;
+use crate::io::{Signal, Values};
 use rustfft::num_complex::Complex64 as C;
 type Matrix = [[C; 2]; 2];
 const ID: Matrix = [
@@ -14,7 +15,8 @@ pub struct NetworkInputs<'a> {
     pub axis: &'a [f64],
 }
 
-pub fn channels(data: &Dataset) -> Result<NetworkInputs<'_>, String> {
+#[cfg(test)]
+pub fn channels(data: &crate::io::Dataset) -> Result<NetworkInputs<'_>, String> {
     channels_from_signals(&data.name, data.signals.iter())
 }
 pub fn channels_from_signals<'a>(
@@ -58,17 +60,72 @@ pub fn channels_from_signals<'a>(
     }
     Err("请选择包含完整双端口矩阵的数据集".into())
 }
+// Session pages disambiguate duplicate plot names by appending " (2)", " (3)", etc.
+fn numbered_title(title: &str) -> (&str, &str) {
+    if let Some((base, n)) = title.rsplit_once(" (") {
+        if n.strip_suffix(')')
+            .and_then(|digits| digits.parse::<usize>().ok())
+            .is_some_and(|v| v >= 2)
+        {
+            return (base, &title[base.len()..]);
+        }
+    }
+    (title, "")
+}
+pub fn unqualified_title(title: &str) -> Option<String> {
+    port_references(title)?;
+    let (base, n) = numbered_title(title);
+    Some(format!("{}{}", base.rsplit_once('·')?.0.trim_end(), n))
+}
+pub fn port_references(title: &str) -> Option<Vec<f64>> {
+    let (title, _) = numbered_title(title);
+    let suffix = title.rsplit('·').next()?.trim().strip_suffix('Ω')?.trim();
+    let mut values = Vec::new();
+    for field in suffix.split('/') {
+        let value = field.trim().parse::<f64>().ok()?;
+        if values.len() == 32 || !value.is_finite() || value <= 0.0 {
+            return None;
+        }
+        values.push(value);
+    }
+    Some(values)
+}
 pub fn references(title: &str) -> Option<[f64; 2]> {
-    let field = title
-        .split('·')
-        .next_back()?
-        .trim()
-        .strip_suffix('Ω')?
-        .trim();
-    let mut z = field.split('/').map(|v| v.trim().parse::<f64>().ok());
-    let a = z.next()??;
-    let b = z.next().unwrap_or(Some(a))?;
-    (z.next().is_none() && a.is_finite() && b.is_finite() && a > 0. && b > 0.).then_some([a, b])
+    match port_references(title)?.as_slice() {
+        &[z] => Some([z; 2]),
+        &[a, b] => Some([a, b]),
+        _ => None,
+    }
+}
+pub fn first_margin(values: impl Iterator<Item = C>, op: &str, base: f64) -> Option<f64> {
+    let mut previous: Option<(f64, f64)> = None;
+    for z in values {
+        let m = z.norm();
+        if !m.is_finite() || m == 0.0 {
+            previous = None;
+            continue;
+        }
+        let mut phase = z.arg().to_degrees();
+        if let Some((old, old_phase)) = previous {
+            let d = phase - old_phase;
+            phase = old_phase + d - (d / 360.0).round_ties_even() * 360.0;
+            let (a, b, level) = if op == "phase_m" {
+                (old, m, 1.0)
+            } else {
+                (old_phase, phase, base)
+            };
+            if a < level && level <= b || a > level && level >= b {
+                let f = (level - a) / (b - a);
+                return Some(if op == "phase_m" {
+                    old_phase + f * (phase - old_phase) - base
+                } else {
+                    -20.0 * (old + f * (m - old)).log10()
+                });
+            }
+        }
+        previous = Some((m, phase));
+    }
+    None
 }
 fn divide(output: Matrix, input: Matrix) -> Result<Matrix, String> {
     let [[a, b], [c, d]] = input;

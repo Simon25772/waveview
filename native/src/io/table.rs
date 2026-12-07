@@ -1,7 +1,7 @@
 use super::{analog, complex, csv, number, Dataset, LogicSamples, Signal, Values};
 use std::{borrow::Cow, sync::Arc};
 
-pub(super) fn engineering(s: &str) -> Result<f64, String> {
+pub(crate) fn engineering(s: &str) -> Result<f64, String> {
     if let Ok(x) = number(s) {
         return Ok(x);
     }

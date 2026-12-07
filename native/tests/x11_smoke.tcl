@@ -37,6 +37,17 @@ set result [catch {
     waitfor {expr {[winfo exists .measure] && [llength [.measure.rows children {}]]>=12}}
     remote {request samples 0 0}
     waitfor {expr {[winfo exists .samples] && [llength [.samples.table children {}]]>=2}}
+    remote {analyze pwl}
+    waitfor {expr {[winfo exists .pwl] && [llength [.pwl.table children {}]]==4}}
+    remote {set pwlx 2.5e-9;set pwly 8;.pwl.edit.insert invoke}
+    waitfor {expr {[llength [.pwl.table children {}]]==5}}
+    remote {.pwl.edit.undo invoke}
+    waitfor {expr {[llength [.pwl.table children {}]]==4}}
+    set stimulus [file join $work edited.pwl]
+    remote [list request pwledit write Edited $stimulus]
+    filecopyready $stimulus
+    if {[string first "Vstim out 0 PWL(" [readfile $stimulus]]<0} {error "Invalid PWL"}
+    remote {destroy .pwl}
     command transform 0 eq {twice='v(in)'*2}
     waitfor {expr {[string first "twice" [wm title .]]>=0}}
     command compare 0 1
@@ -48,6 +59,11 @@ set result [catch {
         set file [file join $work "波形.$type"]
         remote [list request $type $file]
         filecopyready $file
+    }
+    foreach type {png pdf} {
+        set file [file join $work "chart.$type"]
+        remote [list request svg $file];filecopyready $file
+        if {[file size $file]<200} {error "Invalid $type plot"}
     }
     if {[string first "<svg" [readfile [file join $work 波形.svg]]]<0} {error "Invalid SVG"}
     if {[string first "twice" [readfile [file join $work 波形.csv]]]<0} {error "Wrong CSV"}
@@ -95,7 +111,17 @@ set result [catch {
         command open $f
         waitfor {expr {$rfmode eq "Smith" && $rfz==75 && [llength $rfpairs]==2 && [string first "Γ=0.20000+0.10000j" $status]>=0}}
     }
-    puts "X11 passed: mouse, cursors, measurements, sample table, calculator, synchronized plots, portable session, CSV/SVG/MAT, digital signals, Polar/Smith geometry and RF session round-trip"
+    command open [file join $fixtures .. fixtures stateye-link.dat.gz]
+    remote {request stateye}
+    waitfor {expr {[winfo exists .stateye.plot] && [llength [.stateye.plot find withtag density]]==1 && [string match {*0.44579*} $::statEyeInfo]}}
+    set density [file join $work density.png]
+    remote [list wvsStatEye write $density -format png]
+    remote {set ::beforeBerFrame $frameCount; set ::statEyeMode BER; .stateye.opt.update invoke}
+    waitfor {expr {$frameCount>$::beforeBerFrame && $::statEyeMode eq "BER" && [image width wvsStatEye]==640}}
+    set ber [file join $work ber.png]
+    remote [list wvsStatEye write $ber -format png]
+    if {[readfile $density] eq [readfile $ber]} {error "BER and density images were identical"}
+    puts "X11 passed: mouse, cursors, measurements, sample table, calculator, synchronized plots, portable session, PWL editing, CSV/SVG/MAT/PNG/PDF, digital signals, Polar/Smith geometry and RF session round-trip"
 } message options]
 catch {remote {after idle {destroy .}}}
 if {$result} {puts stderr [dict get $options -errorinfo];catch {exec kill {*}$children};exit 1}

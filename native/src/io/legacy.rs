@@ -51,6 +51,55 @@ struct Run {
     #[serde(default)]
     axes: Vec<Vec<f64>>,
     traces: Vec<(String, String, usize, Value)>,
+    #[serde(default)]
+    port_impedances: Vec<f64>,
+}
+
+// Touchstone titles abbreviate a common reference to a single number. WVS stores one value per port.
+fn workspace_references(title: &str, signals: &[Signal]) -> Vec<f64> {
+    let refs = crate::analysis::rf::port_references(title).unwrap_or_default();
+    if refs.len() != 1 {
+        return refs;
+    }
+    let ports = signals
+        .iter()
+        .filter_map(|s| {
+            if s.name == "Γopt · 幅值" {
+                return Some(2);
+            }
+            let (parameter, rest) = s.name.split_once('(')?;
+            if !matches!(parameter, "S" | "Y" | "Z" | "H" | "G") {
+                return None;
+            }
+            let (indices, _) = rest.split_once(") · ")?;
+            let (a, b) = indices.split_once(',')?;
+            let n = a.parse::<usize>().ok()?.max(b.parse().ok()?);
+            (1..=32).contains(&n).then_some(n)
+        })
+        .max()
+        .unwrap_or(1);
+    vec![refs[0]; ports]
+}
+fn workspace_title(name: String, signals: &[Signal], refs: &[f64]) -> Result<String, String> {
+    if refs.len() > 32 || refs.iter().any(|z| !z.is_finite() || *z <= 0.0) {
+        return Err("Invalid WVS port reference impedances".into());
+    }
+    if refs.is_empty() || workspace_references(&name, signals) == refs {
+        return Ok(name);
+    }
+    let base = if crate::analysis::rf::port_references(&name).is_some() {
+        name.rsplit_once('·')
+            .map_or(name.as_str(), |(base, _)| base)
+            .trim_end()
+    } else {
+        &name
+    };
+    let z = refs
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("/");
+    Ok(format!("{base} · {z} Ω"))
 }
 
 enum Column {
@@ -290,7 +339,7 @@ fn from_document(
             signals.push(Signal { name, x, y });
         }
         datasets.push(Dataset {
-            name: run.name,
+            name: workspace_title(run.name, &signals, &run.port_impedances)?,
             unit: run.unit,
             signals,
         });
@@ -442,7 +491,7 @@ pub fn write_portable_session(
         manifest.push(
             serde_json::json!({"name":d.name,"unit":d.unit,"start":start,"end":end,"traces":traces,
             "view":view,
-            "sweep_parameters":{},"port_impedances":[],"carrier_magnitude":null}),
+            "sweep_parameters":{},"port_impedances":workspace_references(&d.name, &d.signals),"carrier_magnitude":null}),
         );
     }
     archive

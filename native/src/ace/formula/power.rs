@@ -66,35 +66,13 @@ pub(super) fn apply<'a>(op: &str, first: Value<'a>, mut args: Vec<Value<'a>>) ->
             Value::ComplexWave(r, i) => (r, Some(i)),
             _ => return Err("loop margin needs a waveform".into()),
         };
-        let mut previous: Option<(f64, f64)> = None;
-        for (i, &r) in re.y.iter().enumerate() {
-            let z = Complex64::new(r, im.as_ref().map_or(0.0, |w| w.y[i]));
-            let m = z.norm();
-            if !m.is_finite() || m == 0.0 {
-                previous = None;
-                continue;
-            }
-            let mut phase = z.arg().to_degrees();
-            if let Some((old, old_phase)) = previous {
-                let d = phase - old_phase;
-                phase = old_phase + d - (d / 360.0).round_ties_even() * 360.0;
-                let (a, b, level) = if op == "phase_m" {
-                    (old, m, 1.0)
-                } else {
-                    (old_phase, phase, base)
-                };
-                if a < level && level <= b || a > level && level >= b {
-                    let f = (level - a) / (b - a);
-                    return Ok(Value::Real(if op == "phase_m" {
-                        old_phase + f * (phase - old_phase) - base
-                    } else {
-                        -20.0 * (old + f * (m - old)).log10()
-                    }));
-                }
-            }
-            previous = Some((m, phase));
-        }
-        return Err("no phase or gain crossing".into());
+        let values =
+            re.y.iter()
+                .enumerate()
+                .map(|(i, &r)| Complex64::new(r, im.as_ref().map_or(0.0, |w| w.y[i])));
+        return crate::analysis::rf::first_margin(values, op, base)
+            .map(Value::Real)
+            .ok_or_else(|| "no phase or gain crossing".into());
     }
     let w = real(first)?;
     let v = match op {

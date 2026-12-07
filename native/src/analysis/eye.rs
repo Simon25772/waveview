@@ -1,4 +1,5 @@
 //! Time-domain eyes built by slicing the actual trace at periodic or external trigger times.
+pub mod stateye;
 use crate::analysis::interpolate;
 use std::collections::BTreeMap;
 

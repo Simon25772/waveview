@@ -475,3 +475,73 @@ fn line_models_statistics_and_hspice_operating_points() {
     let op=spice_table::saved_op("*** BEGIN: Saved Operating Point ***\n.nodeset\n+ vin=500m\n*** END: Saved Operating Point ***","test".into()).unwrap();
     assert_eq!(values(&op[0].signals[0]), &[0.5]);
 }
+
+#[test]
+fn legacy_wvs_preserves_noise_and_per_port_impedance_under_a_custom_run_name() {
+    use crate::{ace, analysis::rf};
+    use serde_json::json;
+    use std::io::Read;
+    let temp = tempfile::tempdir().unwrap();
+    let network = load(&fixture("fixtures/channel_unequal.s2p"))
+        .unwrap()
+        .remove(0);
+    let noise = load(&fixture("reference/noise.s2p")).unwrap().remove(1);
+    for (source, expected, equation) in [
+        (&network, [25.0, 100.0], "real(rf('zp',1,1))"),
+        (&noise, [75.0, 75.0], "rf('nf')"),
+    ] {
+        let axis = &*source.signals[0].x;
+        let view = json!({"left":axis[0],"right":axis.last().unwrap(),"selected":[0],"cursors":[null,null]});
+        let traces = source
+            .signals
+            .iter()
+            .map(|s| {
+                let ys = values(s)
+                    .iter()
+                    .map(|v| {
+                        if v.is_finite() {
+                            json!(v)
+                        } else {
+                            json!(v.to_string())
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                json!([s.name, "analog", 0, ys])
+            })
+            .collect::<Vec<_>>();
+        let old = temp.path().join("renamed.wvs");
+        let run = json!({"name":"Archival run","unit":"Hz","start":axis[0],"end":axis.last().unwrap(),"axes":[axis],"traces":traces,"view":view,"port_impedances":expected});
+        std::fs::write(
+            &old,
+            json!({"version":1,"active":0,"runs":[run]}).to_string(),
+        )
+        .unwrap();
+        let restored = read_legacy_session(&old).unwrap();
+        assert_eq!(rf::references(&restored.datasets[0].name), Some(expected));
+        let a = ace::calculate(source, equation).unwrap();
+        let b = ace::calculate(&restored.datasets[0], equation).unwrap();
+        for (before, after) in values(&a.signals[0]).iter().zip(values(&b.signals[0])) {
+            assert!((before - after).abs() < 1e-11);
+        }
+        let output = temp.path().join("portable.wvs");
+        write_portable_session(
+            &output,
+            &[(&restored.datasets[0], restored.views[0].clone())],
+            0,
+        )
+        .unwrap();
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(&output).unwrap()).unwrap();
+        let mut manifest = String::new();
+        archive
+            .by_name("workspace.json")
+            .unwrap()
+            .read_to_string(&mut manifest)
+            .unwrap();
+        let doc: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+        assert_eq!(doc["runs"][0]["port_impedances"], json!(expected));
+        assert_eq!(
+            rf::references(&read_legacy_session(&output).unwrap().datasets[0].name),
+            Some(expected)
+        );
+    }
+}

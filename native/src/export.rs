@@ -4,7 +4,8 @@ use crate::{
     render::TraceIndex,
     session,
 };
-use std::{fmt::Write as _, io::Write as _, path::Path};
+use std::{fmt::Write as _, path::Path};
+mod print;
 const COLORS: [&str; 6] = [
     "#13795f", "#a15f12", "#4b68a7", "#8f4685", "#5d7632", "#496d75",
 ];
@@ -21,6 +22,7 @@ fn xml(s: &str) -> String {
         })
         .collect()
 }
+#[cfg(test)]
 pub fn svg(
     path: &Path,
     data: &Dataset,
@@ -212,7 +214,7 @@ pub fn svg_view(
         write!(doc,r##"<path d="M{px:.2} {top}V{bottom}" stroke="#943d36" stroke-dasharray="5 3"/><text x="{px:.2}" y="{}">{}</text>"##,top-3.,if i==0{"A"}else{"B"}).unwrap();
     }
     doc.push_str("</svg>\n");
-    session::atomic_write(path, |file| file.write_all(doc.as_bytes()))
+    print::write(path, &doc)
 }
 #[cfg(test)]
 mod tests {
@@ -262,8 +264,6 @@ impl<'a> RfChart<'a> {
         };
         c.radius = if let Some(r) = view.radius {
             r
-        } else if view.mode == session::RfMode::Smith {
-            1.
         } else {
             let peak = c
                 .pairs
@@ -272,11 +272,11 @@ impl<'a> RfChart<'a> {
                 .filter_map(|(_, point)| point.map(|(x, y)| x.hypot(y)))
                 .filter(|r| r.is_finite())
                 .fold(0., f64::max);
-            if peak > 0. {
-                peak
-            } else {
+            peak.max(if view.mode == session::RfMode::Smith {
                 1.
-            }
+            } else {
+                1e-15
+            })
         };
         Ok(c)
     }
@@ -301,7 +301,10 @@ impl<'a> RfChart<'a> {
     pub fn len(&self) -> usize {
         self.pairs.len()
     }
-    fn samples(&self, pair: (usize, usize)) -> impl Iterator<Item = (f64, Option<XY>)> + '_ {
+    fn samples(
+        &self,
+        pair: (usize, usize),
+    ) -> impl ExactSizeIterator<Item = (f64, Option<XY>)> + '_ {
         let a = &self.data.signals[pair.0];
         let b = &self.data.signals[pair.1];
         let (Values::Analog(re), Values::Analog(im)) = (&a.y, &b.y) else {
@@ -435,7 +438,63 @@ impl<'a> RfChart<'a> {
         out
     }
     pub fn trace(&self, i: usize) -> Vec<Vec<XY>> {
-        self.segments(self.samples(self.pairs[i]).map(|(_, p)| p))
+        let samples = self.samples(self.pairs[i]);
+        let bins = (self.size * 3.).ceil().max(1.) as usize;
+        let group = samples.len().div_ceil(bins).max(1);
+        if group == 1 {
+            return self.segments(samples.map(|(_, p)| p));
+        }
+        // Keep frequency order, extrema in both dimensions, and discontinuities.
+        // Picking still searches all source samples.
+        let mut reduced = Vec::new();
+        let mut first = None;
+        let mut extrema = [(0, (0., 0.)); 6];
+        let flush = |reduced: &mut Vec<Option<XY>>, extrema: &mut [(usize, XY); 6]| {
+            extrema.sort_unstable_by_key(|(i, _)| *i);
+            let mut last = None;
+            for &(i, p) in &*extrema {
+                if last != Some(i) {
+                    reduced.push(Some(p));
+                    last = Some(i)
+                }
+            }
+        };
+        for (i, (_, coord)) in samples.enumerate() {
+            let Some(p) = coord else {
+                if first.take().is_some() {
+                    flush(&mut reduced, &mut extrema);
+                }
+                if reduced.last().is_some_and(Option::is_some) {
+                    reduced.push(None)
+                }
+                continue;
+            };
+            if first.is_none() {
+                extrema = [(i, p); 6];
+                first = Some(i);
+            }
+            if p.0 < extrema[1].1 .0 {
+                extrema[1] = (i, p)
+            }
+            if p.0 > extrema[2].1 .0 {
+                extrema[2] = (i, p)
+            }
+            if p.1 < extrema[3].1 .1 {
+                extrema[3] = (i, p)
+            }
+            if p.1 > extrema[4].1 .1 {
+                extrema[4] = (i, p)
+            }
+            extrema[5] = (i, p);
+            if (i + 1) % group == 0 {
+                flush(&mut reduced, &mut extrema);
+                first = None;
+            }
+        }
+        if first.is_some() {
+            flush(&mut reduced, &mut extrema)
+        }
+        self.segments(reduced)
     }
     pub fn nearest(&self, x: f64, y: f64) -> Option<f64> {
         let mut best = f64::INFINITY;
@@ -601,7 +660,7 @@ pub fn svg_rf(
         .unwrap();
     }
     doc.push_str("</svg>\n");
-    session::atomic_write(path, |file| file.write_all(doc.as_bytes()))
+    print::write(path, &doc)
 }
 
 #[cfg(test)]

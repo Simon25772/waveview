@@ -34,11 +34,12 @@ base="Waveform Studio.app/Contents/Resources/"
 with zipfile.ZipFile(archive) as src:
     for name in src.namelist():
         stem=name.removeprefix(base+"runtime/lib/")
-        if name.endswith("/") or not (stem=="libtcl9.0.dylib" or stem.startswith(("tcl9.0/","tcl9/"))):continue
+        if name.endswith("/") or not (stem in ("libtcl9.0.dylib","libtcl9tk9.0.dylib") or stem.startswith(("tcl9.0/","tcl9/","tk9.0/"))):continue
         dst=contents/"lib"/stem;dst.parent.mkdir(parents=True,exist_ok=True);dst.write_bytes(src.read(name))
     (contents/"Resources/licenses/runtime.txt").write_bytes(src.read(base+"macos-runtime-notices.txt"))
 PYRUNTIME
     codesign --force --sign - "$contents/lib/libtcl9.0.dylib"
+    codesign --force --sign - "$contents/lib/libtcl9tk9.0.dylib"
 else
     tcl=$(brew --prefix tcl-tk)
     tommath=$(brew --prefix libtommath)
@@ -65,6 +66,17 @@ else
     chmod u+w "$contents/lib/$tclname"
     install_name_tool -id "@loader_path/$tclname" "$contents/lib/$tclname"
     codesign --force --sign - "$contents/lib/$tclname"
+    tkname=$(find -L "$tcl/lib" -maxdepth 1 -name '*tk[89]*.dylib' | sort | tail -1)
+    test -f "$tkname"
+    cp "$tkname" "$contents/lib/"
+    tkname=$(basename "$tkname")
+    cp -R "$tcl/lib/tk$version" "$contents/lib/"
+    chmod u+w "$contents/lib/$tkname"
+    tcl_external=$(otool -L "$contents/lib/$tkname" | awk '/libtcl[89][.0-9]*[.]dylib/ {print $1;exit}')
+    if [ -n "$tcl_external" ]; then install_name_tool -change "$tcl_external" "@loader_path/$tclname" "$contents/lib/$tkname"; fi
+    if [ -n "$dep" ]; then install_name_tool -change "$dep" "@loader_path/$name" "$contents/lib/$tkname"; fi
+    install_name_tool -id "@loader_path/$tkname" "$contents/lib/$tkname"
+    codesign --force --sign - "$contents/lib/$tkname"
 fi
 cat > "$contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -82,6 +94,21 @@ codesign --force --sign - "$bundle"
 codesign --verify --strict "$bundle"
 "$contents/MacOS/waveview-rust" -ace_no_gui "$root/tests/reference/ramp.tcl" -ace_cmd_arg "$root/tests/reference/ramp.raw" > "$work/ramp.txt"
 diff -u "$root/tests/reference/ramp.expected" "$work/ramp.txt"
+# A packaged ACE window must load both libraries from the application itself.
+cat > "$work/window.tcl" <<'TCL'
+update
+set lib [file normalize $env(WVS_TEST_BUNDLE_LIB)]
+if {![winfo ismapped .] || [tk windowingsystem] ne "aqua"} {error "packaged Aqua window did not open"}
+if {[file dirname [file normalize [info library]]] ne $lib} {error "unexpected Tcl script library: [info library]"}
+set bundled 0
+foreach item [info loaded] {
+    lassign $item path name
+    if {[string equal -nocase $name Tk] && [file dirname [file normalize $path]] eq $lib} {set bundled 1}
+}
+if {!$bundled} {error "unexpected Tk shared library: [info loaded]"}
+sx_exit
+TCL
+env -u WAVEVIEW_TCL_LIBRARY -u TCL_LIBRARY -u TK_LIBRARY WVS_TEST_BUNDLE_LIB="$contents/lib" "$contents/MacOS/waveview-rust" -ace_gui "$work/window.tcl"
 archive="Waveform-Studio-Rust-0.6.0-alpha.1-macOS-$arch.zip"
 ditto -c -k --keepParent --norsrc "$bundle" "$work/$archive"
 mv -f "$work/$archive" "$output/$archive"

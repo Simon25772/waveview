@@ -1,9 +1,13 @@
 name: Rust desktop and waveform compatibility
 on:
   workflow_dispatch:
+  push:
+    branches: ['codex/rust-rewrite']
   pull_request:
     paths:
       - 'native/**'
+      - 'scripts/package_native_windows.py'
+      - 'scripts/smoke_native_windows.py'
       - 'tests/reference/**'
       - '.github/workflows/rust.yml'
 permissions:
@@ -43,6 +47,39 @@ jobs:
         run: cargo test --locked --release --manifest-path native/Cargo.toml
       - name: Build native application
         run: cargo build --locked --release --manifest-path native/Cargo.toml
+      - name: Package the Windows executable with the published Tcl/Tk runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $runtime = Join-Path $env:RUNNER_TEMP "Waveform-Studio-0.5.0-windows-x64.zip"
+          Invoke-WebRequest "https://github.com/Simon25772/waveview/releases/download/v0.5.0/Waveform-Studio-0.5.0-windows-x64.zip" -OutFile $runtime
+          $version = python -c "import tomllib; print(tomllib.load(open('native/Cargo.toml','rb'))['package']['version'])"
+          $archive = "dist/Waveform-Studio-Rust-$version-windows-x64.zip"
+          python scripts/package_native_windows.py native/target/release/waveview-rust.exe $runtime $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "WAVEVIEW_WINDOWS_ARCHIVE=$archive" >> $env:GITHUB_ENV
+      - name: Exercise packaged Tcl, graphical ACE and the native Windows window
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $mesa = Join-Path $env:RUNNER_TEMP "mesa-llvmpipe.7z"
+          Invoke-WebRequest "https://github.com/mmozeiko/build-mesa/releases/download/25.3.1/mesa-llvmpipe-x64-25.3.1.7z" -OutFile $mesa
+          if ((Get-FileHash $mesa -Algorithm SHA256).Hash -ne '620fd7fddf8bce814bcadeb3b04d4dcade295e8f1662f5f885e0f2af1e3d6e39') {
+            throw "Windows CI graphics driver checksum mismatch"
+          }
+          $driver = Join-Path $env:RUNNER_TEMP "waveview-test-gl"
+          7z x $mesa "-o$driver" opengl32.dll -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/smoke_native_windows.py $env:WAVEVIEW_WINDOWS_ARCHIVE --mesa-opengl (Join-Path $driver "opengl32.dll")
+      - name: Upload the verified Windows release ZIP
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rust-package-windows-x64
+          path: ${{ env.WAVEVIEW_WINDOWS_ARCHIVE }}
+          if-no-files-found: error
       - name: Exercise Linux GUI on X11
         if: runner.os == 'Linux'
-        run: xvfb-run -a wish native/tests/x11_smoke.tcl "$PWD/native/target/release/waveview-rust" "$PWD/tests/reference" "$RUNNER_TEMP"
+        run: |
+          xvfb-run -a wish native/tests/x11_smoke.tcl "$PWD/native/target/release/waveview-rust" "$PWD/tests/reference" "$RUNNER_TEMP"
+          xvfb-run -a cargo test --locked --release --manifest-path native/Cargo.toml -- --ignored

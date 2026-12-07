@@ -2,10 +2,11 @@ use super::{number, Answer, State, Wave};
 use crate::analysis::eye::{EyeInput, EyeReport, EyeSetup, FoldedEye};
 use std::{borrow::Cow, collections::BTreeMap};
 
+#[derive(Clone)]
 pub(super) struct Eye {
-    waves: Vec<String>,
-    folded: FoldedEye,
-    report: EyeReport,
+    pub(super) waves: Vec<String>,
+    pub(super) folded: std::sync::Arc<FoldedEye>,
+    pub(super) report: EyeReport,
 }
 struct Source<'a> {
     wave: &'a Wave,
@@ -151,7 +152,7 @@ impl State {
                     key.clone(),
                     Eye {
                         waves,
-                        folded,
+                        folded: folded.into(),
                         report: EyeReport::new(),
                     },
                 );

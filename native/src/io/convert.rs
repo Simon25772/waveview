@@ -72,7 +72,7 @@ use std::{
 fn error(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
-fn exe(name: &str) -> Result<PathBuf, String> {
+pub(crate) fn exe(name: &str) -> Result<PathBuf, String> {
     let mut dirs: Vec<_> = env::var_os("PATH")
         .map(|v| env::split_paths(&v).collect())
         .unwrap_or_default();

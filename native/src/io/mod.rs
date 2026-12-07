@@ -11,6 +11,8 @@ mod ade;
 mod characterization;
 mod citi;
 mod convert;
+pub(crate) use convert::exe as converter_path;
+pub(crate) use table::engineering;
 mod csdf;
 mod csv;
 mod hdl;
@@ -25,8 +27,10 @@ mod stimulus;
 mod table;
 mod touchstone;
 mod vcd;
+mod writers;
+pub use writers::write_traces;
 mod vector;
-pub use legacy::{read_legacy_session, write_portable_session, LegacySession, LegacyView};
+pub use legacy::{read_legacy_session, write_portable_session, LegacyView};
 
 #[derive(Debug, Clone)]
 pub enum Values {

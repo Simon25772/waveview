@@ -8,5 +8,11 @@ if [ -z "${WAVEVIEW_WISH:-}" ] && [ -x "$tk/bin/wish" ]; then
 fi
 if [ -z "${WAVEVIEW_TCL_LIBRARY:-}" ] && [ -r "$tk/lib/libtcl8.6.so" ]; then
     WAVEVIEW_TCL_LIBRARY="$tk/lib/libtcl8.6.so"; export WAVEVIEW_TCL_LIBRARY
+    if [ -z "${TCL_LIBRARY:-}" ] && [ -f "$tk/lib/tcl8.6/init.tcl" ]; then
+        TCL_LIBRARY="$tk/lib/tcl8.6"; export TCL_LIBRARY
+    fi
+    if [ -z "${TK_LIBRARY:-}" ] && [ -f "$tk/lib/tk8.6/tk.tcl" ]; then
+        TK_LIBRARY="$tk/lib/tk8.6"; export TK_LIBRARY
+    fi
 fi
 exec "$here/bin/waveview-rust" "$@"

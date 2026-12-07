@@ -10,6 +10,7 @@ use std::sync::Arc;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Transform {
     Equation(String),
+    Pwl(crate::pwl::Stimulus),
     Fft,
     Histogram(usize),
     Eye(f64),
@@ -26,6 +27,9 @@ fn series(name: String, x: Arc<[f64]>, y: Vec<f64>) -> Signal {
 }
 
 pub fn transform(data: &Dataset, signal: usize, op: Transform) -> Result<Dataset, String> {
+    if let Transform::Pwl(stimulus) = &op {
+        return stimulus.dataset(&data.unit);
+    }
     if let Transform::Equation(expr) = &op {
         return crate::ace::calculate(data, expr);
     }
@@ -39,7 +43,7 @@ pub fn transform(data: &Dataset, signal: usize, op: Transform) -> Result<Dataset
     let name = &s.name;
     let x = &s.x;
     let (title, unit, signals) = match op {
-        Transform::Equation(_) => unreachable!(),
+        Transform::Equation(_) | Transform::Pwl(_) => unreachable!(),
         Transform::Histogram(bins) => {
             if !(1..=65536).contains(&bins) {
                 return Err("分箱数须在 1 至 65536 之间".into());

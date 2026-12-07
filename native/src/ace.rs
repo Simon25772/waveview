@@ -3,7 +3,11 @@ mod dsp;
 mod export;
 mod eye;
 mod formula;
+mod graph;
+pub(crate) mod perl;
+mod preferences;
 mod scan;
+mod stateye;
 mod tcl;
 use crate::{
     analysis,
@@ -13,8 +17,69 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
-pub fn run(script: &Path, arg: &str) -> Result<(), String> {
-    tcl::run(script, arg)
+pub fn run(script: &Path, arg: &str, gui: bool) -> Result<i32, String> {
+    tcl::run(script, arg, gui)
+}
+
+pub fn open_console_window(path: Option<&Path>) -> Result<(), String> {
+    let mut command =
+        std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+    command.arg("-console");
+    if let Some(path) = path {
+        command.arg("-wf").arg(path);
+    }
+    let mut window = command.spawn().map_err(|e| e.to_string())?;
+    std::thread::spawn(move || {
+        let _ = window.wait();
+    });
+    Ok(())
+}
+
+pub fn console(paths: &[PathBuf], arg: &str) -> Result<i32, String> {
+    use std::io::Write;
+    let mut startup = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+    for path in paths {
+        let path = path
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let path = path.to_str().ok_or("Tcl console requires a Unicode path")?;
+        let name = list([path]);
+        let command = if path.to_ascii_lowercase().ends_with(".sx") {
+            "sx_load_session"
+        } else {
+            "sx_open_sim_file_read"
+        };
+        writeln!(startup, "{command} {name}").map_err(|e| e.to_string())?;
+    }
+    writeln!(startup, "::waveformstudio::console::show").map_err(|e| e.to_string())?;
+    tcl::run(startup.path(), arg, true)
+}
+
+// HSPICE carries the carrier voltage in its fixed header. The header precedes
+// waveform samples in both ASCII POST and framed binary POST files.
+fn carrier_magnitude(path: &Path) -> Option<f64> {
+    use std::io::Read;
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    let run = ext.strip_prefix("pn")?;
+    if run.is_empty() || !run.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let mut header = vec![];
+    std::fs::File::open(path)
+        .ok()?
+        .take(4096)
+        .read_to_end(&mut header)
+        .ok()?;
+    let header = String::from_utf8_lossy(&header).to_ascii_lowercase();
+    let header = header.split("$&%#").next()?;
+    let raw = header.split_once("carrier_mag:")?.1.trim_start();
+    let raw = raw
+        .split(|c: char| !matches!(c, '0'..='9' | '.' | '+' | '-' | 'e' | 'd'))
+        .next()?;
+    raw.replace('d', "e")
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v > 0.)
 }
 
 fn equation_name(expression: &str) -> (&str, &str) {
@@ -39,6 +104,7 @@ pub fn calculate(data: &io::Dataset, expression: &str) -> Result<io::Dataset, St
         body,
         |raw, _| {
             let raw = raw.strip_prefix("0|").unwrap_or(raw);
+            let raw = raw.strip_prefix("S-Par.").unwrap_or(raw);
             if let Some(logic) = data.signals.iter().find(|s| {
                 s.name == raw
                     || matches!(&s.y, Values::Logic(_))
@@ -71,7 +137,7 @@ pub fn calculate(data: &io::Dataset, expression: &str) -> Result<io::Dataset, St
             }
             Err(format!("unknown analog signal {raw}"))
         },
-        |op, args| formula::rf_value(analysis::rf::channels(data)?, op, args),
+        |op, args| formula::rf_value(&data.name, data.signals.iter(), op, args),
     )?;
     let scalar = |name: String, v| Signal {
         name,
@@ -104,6 +170,23 @@ pub fn calculate(data: &io::Dataset, expression: &str) -> Result<io::Dataset, St
         }
     };
     let signals = match value {
+        formula::Value::Eye(e) => {
+            return Ok(io::Dataset {
+                name: name.into(),
+                unit: "s".into(),
+                signals: e
+                    .folded
+                    .paths
+                    .iter()
+                    .enumerate()
+                    .map(|(i, path)| Signal {
+                        name: format!("{name} · {}", i + 1),
+                        x: path.iter().map(|p| p[0]).collect::<Vec<_>>().into(),
+                        y: Values::Analog(path.iter().map(|p| p[1]).collect()),
+                    })
+                    .collect(),
+            })
+        }
         formula::Value::Logic(w) => {
             let scale = analysis::scale(&data.unit);
             let label = if name == body {
@@ -123,8 +206,27 @@ pub fn calculate(data: &io::Dataset, expression: &str) -> Result<io::Dataset, St
         }
         formula::Value::Symbol(n) => return Err(format!("unknown signal {n}")),
         formula::Value::Missing => return Err("missing formula parameter".into()),
-        formula::Value::Family(_) => {
-            return Err("select a sweep using trace or a sweep reduction".into())
+        formula::Value::Family(rows) => {
+            let mut out = Vec::new();
+            for (params, member) in rows {
+                let label = format!(
+                    "{name} [{}]",
+                    params
+                        .iter()
+                        .map(|(k, v)| format!("{k}={v}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+                match member {
+                    formula::Value::Wave(w) => out.push(trace(label, w)),
+                    formula::Value::ComplexWave(r, i) => {
+                        out.push(trace(format!("{label} · Re"), r));
+                        out.push(trace(format!("{label} · Im"), i));
+                    }
+                    _ => return Err("family members must be numeric waveforms".into()),
+                }
+            }
+            out
         }
         formula::Value::ComplexWave(r, i) => vec![
             trace(format!("{name} · Re"), r),
@@ -135,7 +237,7 @@ pub fn calculate(data: &io::Dataset, expression: &str) -> Result<io::Dataset, St
             scalar(format!("{name} · Re"), r),
             scalar(format!("{name} · Im"), i),
         ],
-        formula::Value::Wave(w) => vec![trace(name.into(), w)],
+        formula::Value::Wave(w) | formula::Value::Annotated(w, _) => vec![trace(name.into(), w)],
     };
     Ok(io::Dataset {
         name: name.into(),
@@ -162,6 +264,7 @@ const COMMANDS: &[&str] = &[
     "sx_create_eye",
     "sx_measure_eye",
     "sx_query_eye",
+    "sx_measure_stateye",
     "sx_current_wv",
     "sx_new_wv",
     "sx_first_wv",
@@ -338,6 +441,7 @@ struct Wave {
     imag: Option<Vec<f64>>,
     direct_complex: bool,
     yunit: Option<String>,
+    attributes: formula::Attributes,
     cache: std::cell::OnceCell<analysis::Metrics>,
 }
 impl Wave {
@@ -463,7 +567,11 @@ impl Wave {
             if !result.is_empty() {
                 result.push(' ');
             }
-            let x = self.x()[i] * self.factor();
+            let x = self
+                .attributes
+                .point_ids
+                .as_ref()
+                .map_or_else(|| self.x()[i] * self.factor(), |ids| ids[i]);
             let value = || {
                 if let Some(im) = &self.imag {
                     let re = formula::general(self.analog().unwrap()[i], 6);
@@ -492,31 +600,39 @@ impl Wave {
     }
 }
 struct State {
+    graph: Option<graph::Graph>,
     arg: String,
     seq: usize,
     order: Vec<String>,
     files: BTreeMap<String, File>,
     waves: BTreeMap<String, Wave>,
+    families: BTreeMap<String, Vec<(Vec<(String, f64)>, String)>>,
     current: Option<String>,
     user: Option<String>,
     precision: usize,
     export: export::Settings,
+    preferences: preferences::Preferences,
     eyes: BTreeMap<String, eye::Eye>,
+    equation_eyes: BTreeMap<String, std::rc::Rc<formula::catalog_eye::CatalogEye>>,
     scans: BTreeMap<String, scan::Scan>,
 }
 impl State {
     fn new(arg: &str) -> Self {
         Self {
+            graph: None,
             arg: arg.into(),
             seq: 0,
             order: vec![],
             files: BTreeMap::new(),
             waves: BTreeMap::new(),
+            families: BTreeMap::new(),
             current: None,
             user: None,
             precision: 6,
             export: Default::default(),
+            preferences: Default::default(),
             eyes: BTreeMap::new(),
+            equation_eyes: BTreeMap::new(),
             scans: BTreeMap::new(),
         }
     }
@@ -535,6 +651,7 @@ impl State {
             .cloned()
             .collect();
         if found.is_empty() {
+            let carrier = carrier_magnitude(&path);
             for data in io::load(&path)? {
                 let f = self.handle("file");
                 let mut waves = vec![];
@@ -563,6 +680,10 @@ impl State {
                             imag: None,
                             direct_complex: false,
                             yunit: None,
+                            attributes: formula::Attributes {
+                                carrier,
+                                point_ids: None,
+                            },
                             cache: Default::default(),
                         },
                     );
@@ -594,9 +715,14 @@ impl State {
     }
     fn close(&mut self, f: &str) -> Answer {
         let file = self.files.remove(f).ok_or("invalid file handle")?;
+        if let Some(graph) = &mut self.graph {
+            graph.detach_waves(&file.waves);
+        }
         for w in &file.waves {
             self.waves.remove(w);
         }
+        self.families
+            .retain(|_, rows| rows.iter().all(|(_, w)| self.waves.contains_key(w)));
         self.scans.retain(|_, s| self.waves.contains_key(&s.wave));
         self.order.retain(|s| s != f);
         if self.current.as_deref() == Some(f) {
@@ -660,6 +786,7 @@ impl State {
                 imag: (kind == "complex").then(Vec::new),
                 direct_complex: kind == "complex",
                 yunit: None,
+                attributes: Default::default(),
                 cache: Default::default(),
             },
         );
@@ -712,6 +839,19 @@ impl State {
         name: &str,
         input_only: bool,
     ) -> Result<formula::Value<'a>, String> {
+        if let Some(eye) = self.equation_eyes.get(name) {
+            return Ok(formula::Value::Eye(eye.clone()));
+        }
+        if let Some(rows) = self.families.get(name) {
+            let members = rows
+                .iter()
+                .map(|(parameters, id)| {
+                    self.single_operand(id, false)
+                        .map(|v| (parameters.clone(), v))
+                })
+                .collect::<Result<_, _>>()?;
+            return Ok(formula::Value::Family(members));
+        }
         if !name.contains('|') && !self.waves.contains_key(name) {
             if let Some(f) = self.current.as_ref() {
                 let file = &self.files[f];
@@ -722,7 +862,8 @@ impl State {
                         for id in ids {
                             let file = &self.files[id];
                             let native = file.waves.iter().any(|w| {
-                                self.waves[w].name == name
+                                (self.waves[w].name == name
+                                    || self.waves[w].name.strip_suffix(" · Re") == Some(name))
                                     && matches!(self.waves[w].samples, Samples::Loaded(_))
                             });
                             if !native {
@@ -775,6 +916,7 @@ impl State {
         input_only: bool,
     ) -> Result<formula::Value<'a>, String> {
         let resolve = |f: &File, n: &str| {
+            let n = n.strip_prefix("S-Par.").unwrap_or(n);
             let look = |key: &str| {
                 f.waves.iter().rev().find_map(|id| {
                     let w = &self.waves[id];
@@ -839,6 +981,8 @@ impl State {
                 y: im.as_slice().into(),
             };
             Ok(formula::Value::ComplexWave(real, imag))
+        } else if w.attributes.carrier.is_some() || w.attributes.point_ids.is_some() {
+            Ok(formula::Value::Annotated(real, w.attributes.clone()))
         } else {
             Ok(formula::Value::Wave(real))
         }
@@ -851,23 +995,73 @@ impl State {
             |op, args| {
                 let file =
                     self.file(self.current.as_ref().ok_or("RF requires an open dataset")?)?;
-                let source = file
-                    .waves
+                // Touchstone stores its network and noise sweeps on separate frequency axes.
+                let split_network = file
+                    .path
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| s.eq_ignore_ascii_case("s2p") || s.eq_ignore_ascii_case("ts"));
+                let siblings = self
+                    .order
                     .iter()
-                    .filter_map(|h| match &self.waves[h].samples {
+                    .map(|id| &self.files[id])
+                    .filter(|f| std::ptr::eq(*f, file) || split_network && f.path == file.path);
+                let title = siblings
+                    .clone()
+                    .find(|f| analysis::rf::references(&f.title).is_some())
+                    .map_or(file.title.as_str(), |f| &f.title);
+                let source = siblings.flat_map(|f| f.waves.iter()).filter_map(|id| {
+                    match &self.waves[id].samples {
                         Samples::Loaded(s) => Some(s),
                         _ => None,
-                    });
-                formula::rf_value(
-                    analysis::rf::channels_from_signals(&file.title, source)?,
-                    op,
-                    args,
-                )
+                    }
+                });
+                formula::rf_value(title, source, op, args)
             },
         )?;
+        let mut attributes = formula::Attributes::default();
         let (unit, samples, im, width, label) = match val {
-            formula::Value::Family(_) => {
-                return Err("select a sweep using trace or a sweep reduction".into())
+            formula::Value::Eye(eye) => {
+                let id = self.handle("eye");
+                self.equation_eyes.insert(id.clone(), eye.clone());
+                if name != body {
+                    self.equation_eyes.insert(name.into(), eye);
+                }
+                return Ok(id);
+            }
+            formula::Value::Annotated(w, attr) => {
+                attributes = attr;
+                (
+                    w.unit.to_owned(),
+                    Samples::Analog(w.x.into_owned(), w.y.into_owned()),
+                    None,
+                    0,
+                    None,
+                )
+            }
+            formula::Value::Family(rows) => {
+                let mut owned = Vec::with_capacity(rows.len());
+                for (parameters, value) in rows {
+                    let (w, im) = match value {
+                        formula::Value::Wave(w) => (w, None),
+                        formula::Value::ComplexWave(w, i) => (w, Some(i.y.into_owned())),
+                        _ => return Err("family members must be numeric waveforms".into()),
+                    };
+                    owned.push((
+                        parameters,
+                        w.unit.to_owned(),
+                        Samples::Analog(w.x.into_owned(), w.y.into_owned()),
+                        im,
+                    ));
+                }
+                let mut members = Vec::with_capacity(owned.len());
+                for (parameters, unit, samples, im) in owned {
+                    let id = self.publish(name, unit, samples, 0, im)?;
+                    members.push((parameters, id));
+                }
+                let id = self.handle("family");
+                self.families.insert(id.clone(), members);
+                return Ok(id);
             }
             formula::Value::Real(v) => {
                 return Ok(formula::general(
@@ -908,7 +1102,9 @@ impl State {
         } else {
             name
         };
-        self.publish(name, unit, samples, width, im)
+        let id = self.publish(name, unit, samples, width, im)?;
+        self.waves.get_mut(&id).unwrap().attributes = attributes;
+        Ok(id)
     }
     fn publish(
         &mut self,
@@ -932,6 +1128,7 @@ impl State {
                     imag: im,
                     direct_complex: false,
                     yunit: None,
+                    attributes: Default::default(),
                     cache: Default::default(),
                 },
             );
@@ -949,6 +1146,9 @@ impl State {
         }
     }
     fn resolve_waves(&self, names: &str) -> Result<Vec<String>, String> {
+        if let Some(rows) = self.families.get(names) {
+            return Ok(rows.iter().map(|(_, id)| id.clone()).collect());
+        }
         if self.waves.contains_key(names) {
             return Ok(vec![names.into()]);
         }
@@ -977,6 +1177,16 @@ impl State {
         Err(format!("no matching waveform {names}"))
     }
     fn dispatch(&mut self, args: &[&str]) -> Answer {
+        if let Some(answer) = self.preferences.command(args) {
+            return answer;
+        }
+        if let Some(mut graph) = self.graph.take() {
+            let result = graph.dispatch(self, args);
+            self.graph = Some(graph);
+            if let Some(result) = result {
+                return result;
+            }
+        }
         match args {
             ["sx_get_cmd_arg"] => Ok(self.arg.clone()),
             ["sx_equation" | "::waveformstudio::equation", expr] => self.equation(expr),
@@ -1018,6 +1228,7 @@ impl State {
                 }
                 Ok(String::new())
             }
+            ["sx_measure_stateye", w, opts @ ..] => self.measure_statistical_eye(w, opts),
             ["sx_current_sim_file"] => Ok(self.current.clone().unwrap_or_else(|| NULL.into())),
             ["sx_current_sim_file", f] => {
                 self.file(f)?;
@@ -1116,7 +1327,17 @@ impl State {
                     _ => unit.clone(),
                 })
             }
-            ["sx_wave_to_list", w, opts @ ..] => self.wave(w)?.pairs(opts, self.precision),
+            ["sx_wave_to_list", w, opts @ ..] => {
+                if let Some(rows) = self.families.get(*w) {
+                    let curves = rows
+                        .iter()
+                        .map(|(_, h)| self.wave(h)?.pairs(opts, self.precision))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    Ok(list(curves))
+                } else {
+                    self.wave(w)?.pairs(opts, self.precision)
+                }
+            }
             ["sx_get_real_at_x", w, x] => {
                 let wave = self.wave(w)?;
                 wave.at(number(x)? / wave.factor())
@@ -1153,6 +1374,7 @@ impl State {
                 *id == NULL
                     || self.files.contains_key(*id)
                     || self.waves.contains_key(*id)
+                    || self.families.contains_key(*id)
                     || self.scans.contains_key(*id)
                     || self.eyes.contains_key(*id),
             )),

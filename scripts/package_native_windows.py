@@ -20,6 +20,7 @@ if binary[:2] != b"MZ" or binary[pe:pe+6] != b"PE\0\0\x64\x86":
     parser.error("binary must be an x86-64 Windows executable")
 files = {
     "runtime/DLLs/tcl86t.dll":"tcl86t.dll",
+    "runtime/DLLs/tk86t.dll":"bin/tk86t.dll",
     "runtime/DLLs/zlib1.dll":"zlib1.dll",
     "runtime/vcruntime140.dll":"vcruntime140.dll",
     "runtime/LICENSE.txt":"licenses/runtime.txt",
@@ -30,13 +31,14 @@ with NamedTemporaryFile(dir=args.output.parent,suffix=".zip",delete=False) as tm
 try:
     with ZipFile(args.runtime) as src, ZipFile(filename,"w",ZIP_DEFLATED,compresslevel=9) as dst:
         for name in src.namelist():
-            if name.startswith("runtime/tcl/tcl8.6/") and not name.endswith("/"):
+            if name.startswith(("runtime/tcl/tcl8.6/","runtime/tcl/tk8.6/")) and not name.endswith("/"):
                 files[name]="lib/"+name.removeprefix("runtime/tcl/")
         for source,dest in files.items():
             dst.writestr(dest,src.read(source))
         dst.writestr("waveview-rust.exe",binary)
     with ZipFile(filename) as check:
-        if check.testzip() is not None or "lib/tcl8.6/init.tcl" not in check.namelist():
+        required = {"lib/tcl8.6/init.tcl", "lib/tk8.6/pkgIndex.tcl", "bin/tk86t.dll"}
+        if check.testzip() is not None or not required.issubset(check.namelist()):
             raise RuntimeError("invalid packaged Tcl runtime")
     os.chmod(filename,0o644)
     os.replace(filename,args.output)

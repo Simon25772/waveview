@@ -23,7 +23,13 @@ proc getfile {} {
 }
 proc savefile {kind ext} {
     set path [tk_getSaveFile -defaultextension $ext]
-    if {$path ne {}} {request $kind $path}
+    if {$path ne {}} {
+        if {$kind eq "pwl"} {
+            set sel [.pane.left.names curselection]
+            if {[llength $sel]} {set id [lindex $::ids [lindex $sel 0]]} elseif {[llength $::shown]} {set id [lindex $::shown 0]} else {set ::status 请选择模拟信号;return}
+            request pwl $path $id
+        } else {request $kind $path}
+    }
 }
 proc setnames {names selected} {
     set ::names $names
@@ -58,6 +64,7 @@ proc refreshselected {index} {
 proc analyze {op} {
     set chosen [.pane.left.names curselection]
     if {[llength $chosen]} {set index [lindex $::ids [lindex $chosen 0]]} elseif {[llength $::shown]} {set index [lindex $::shown 0]} else {set ::status 请选择一个信号; return}
+    if {$op eq "pwl"} {request pwledit open $index;return}
     if {$op eq "samples"} {request samples $index 0;return}
     if {$op eq "measure"} {request measure $index;return}
     if {$op ni {eye hist eq}} {request transform $index $op; return}
@@ -84,6 +91,49 @@ proc measurements {name range rows} {
     }
     foreach row $rows {.measure.rows insert {} end -values $row}
     pack .measure.range .measure.rows -padx 8 -pady 4 -fill both -expand 1
+}
+proc pwleditor {name} {
+    catch {destroy .pwl};toplevel .pwl;wm title .pwl {PWL 激励编辑器}
+    set ::pwlname $name;set ::pwlx 0;set ::pwly 0;set ::pwlmsg {}
+    ttk::entry .pwl.name -textvariable pwlname;pack .pwl.name -fill x
+    canvas .pwl.plot -width 520 -height 180 -background #152027 -highlightthickness 0
+    pack .pwl.plot
+    bind .pwl.plot <ButtonPress-1> {set ::pwlpress [list %x %y];request pwledit nearest [expr {(%x-10)/500.}] [expr {(170-%y)/160.}]}
+    bind .pwl.plot <ButtonRelease-1> {if {abs(%x-[lindex $::pwlpress 0])+abs(%y-[lindex $::pwlpress 1])>4} {request pwledit drag [expr {(%x-10)/500.}] [expr {(170-%y)/160.}]}}
+    ttk::treeview .pwl.table -columns {i x y} -show headings -height 8
+    foreach {id title} {i 序号 x 横轴 y 幅值} {.pwl.table heading $id -text $title}
+    pack .pwl.table -fill x
+    bind .pwl.table <ButtonRelease-1> {set row [.pwl.table identify row %y];if {$row ne {}} {request pwledit pick $row}}
+    ttk::frame .pwl.edit;pack .pwl.edit
+    foreach {id txt var} {x 横轴 pwlx y 幅值 pwly} {
+        ttk::label .pwl.edit.label$id -text $txt;ttk::entry .pwl.edit.$id -textvariable $var -width 13
+        pack .pwl.edit.label$id .pwl.edit.$id -side left
+    }
+    foreach {id txt} {insert 插入 change 修改 delete 删除 undo 撤销} {
+        ttk::button .pwl.edit.$id -text $txt -command [list apply {{cmd} {request pwledit $cmd $::pwlx $::pwly}} $id]
+        pack .pwl.edit.$id -side left
+    }
+    ttk::frame .pwl.files;pack .pwl.files
+    ttk::button .pwl.files.prev -text 上一页;ttk::button .pwl.files.next -text 下一页
+    ttk::button .pwl.files.apply -text {添加编辑后的轨道} -command {request pwledit apply $::pwlname}
+    ttk::button .pwl.files.write -text {导出 PWL…} -command {set f [tk_getSaveFile -defaultextension .pwl];if {$f ne {}} {request pwledit write $::pwlname $f}}
+    pack .pwl.files.prev .pwl.files.next .pwl.files.apply .pwl.files.write -side left
+    ttk::label .pwl.message -textvariable pwlmsg;pack .pwl.message -fill x
+}
+proc pwlrefresh {start stop total rows coords selected} {
+    if {![winfo exists .pwl]} {return}
+    .pwl.table delete [.pwl.table children {}]
+    foreach r $rows {.pwl.table insert {} end -id [lindex $r 0] -values $r}
+    if {[llength $selected]} {
+        lassign $selected i ::pwlx ::pwly
+        if {[.pwl.table exists $i]} {.pwl.table selection set $i;.pwl.table see $i}
+    }
+    .pwl.plot delete all
+    if {[llength $coords]>=4} {.pwl.plot create line $coords -fill #69dfb7}
+    if {[llength $coords]<=300} {foreach {x y} $coords {.pwl.plot create oval [expr {$x-2}] [expr {$y-2}] [expr {$x+2}] [expr {$y+2}] -fill #69dfb7}}
+    .pwl.files.prev configure -state [expr {$start>0 ? "normal" : "disabled"}] -command [list request pwledit page [expr {max(0,$start-100)}]]
+    .pwl.files.next configure -state [expr {$stop<$total ? "normal" : "disabled"}] -command [list request pwledit page $stop]
+    set ::pwlmsg "$total 个采样点"
 }
 proc sampletable {index name unit start end count rows} {
     if {![winfo exists .samples]} {
@@ -122,6 +172,39 @@ proc rfpairlist {} {
 proc rfremove {} {
     set i [.rf.pairs curselection]
     if {$i ne {}} {set ::rfeditpairs [lreplace $::rfeditpairs [expr {2*$i}] [expr {2*$i+1}]];rfpairlist}
+}
+proc stateyeimage {name ports mode threshold xlo xhi ylo yhi unit stats png} {
+    set ::statEyePort $name; set ::statEyeMode $mode; set ::statEyeThreshold $threshold
+    if {![winfo exists .stateye]} {
+        toplevel .stateye; wm title .stateye {统计眼概率图}
+        ttk::frame .stateye.opt; pack .stateye.opt -anchor w -padx 8 -pady 7
+        ttk::combobox .stateye.opt.port -textvariable ::statEyePort -state readonly -width 12
+        ttk::combobox .stateye.opt.mode -textvariable ::statEyeMode -values {Density BER} -state readonly -width 8
+        ttk::label .stateye.opt.label -text {概率门限}
+        ttk::entry .stateye.opt.threshold -textvariable ::statEyeThreshold -width 10
+        ttk::button .stateye.opt.update -text {更新} -command {request stateye $::statEyePort $::statEyeMode $::statEyeThreshold}
+        pack .stateye.opt.port .stateye.opt.mode .stateye.opt.label .stateye.opt.threshold .stateye.opt.update -side left -padx 4
+        foreach widget {.stateye.opt.port .stateye.opt.mode} {bind $widget <<ComboboxSelected>> {.stateye.opt.update invoke}}
+        bind .stateye.opt.threshold <Return> {.stateye.opt.update invoke}
+        canvas .stateye.plot -width 720 -height 376 -background #101b24 -highlightthickness 0
+        pack .stateye.plot
+        ttk::label .stateye.stats -textvariable ::statEyeInfo
+        pack .stateye.stats -anchor w -padx 8 -pady 5
+    }
+    .stateye.opt.port configure -values $ports
+    set ::statEyeInfo $stats
+    catch {image delete wvsStatEye}
+    image create photo wvsStatEye -data [binary decode hex $png] -format png
+    set c .stateye.plot; $c delete all
+    $c create image 61 12 -anchor nw -image wvsStatEye -tags density
+    $c create rectangle 61 12 701 332 -outline #8ba3ac
+    for {set i 0} {$i<=4} {incr i} {
+        set f [expr {$i/4.0}]
+        $c create text [expr {61+640*$f}] 345 -fill white -text [format %.3g [expr {$xlo+$f*($xhi-$xlo)}]]
+        $c create text 55 [expr {332-320*$f}] -anchor e -fill white -text [format %.3g [expr {$ylo+$f*($yhi-$ylo)}]]
+    }
+    $c create text 365 366 -fill white -text "时间 ($unit)"
+    $c create text 10 161 -angle 90 -fill white -text {电压 (V)}
 }
 proc rfsetup {mode} {
     if {[llength $::names]<2} {showstatus {RF 视图至少需要两个模拟分量};return}
@@ -249,11 +332,22 @@ menu .menu
 menu .menu.file -tearoff 0
 .menu add cascade -label 文件 -menu .menu.file
 .menu.file add command -label {打开波形或会话…} -accelerator Ctrl+O -command getfile
+.menu.file add command -label {在 Tcl 控制台打开源文件…} -command {request console}
 .menu.file add command -label {保存自包含工作区…} -accelerator Ctrl+S -command {savefile workspace .wvs}
 .menu.file add command -label {保存视图会话…} -command {savefile save .wvr}
 .menu.file add command -label {导出所选信号 CSV…} -command {savefile csv .csv}
 .menu.file add command -label {导出所选信号 MATLAB v4…} -command {savefile mat .mat}
 .menu.file add command -label {导出波形图 SVG…} -command {savefile svg .svg}
+menu .menu.file.waveforms -tearoff 0
+.menu.file add cascade -label {导出仿真信号} -menu .menu.file.waveforms
+foreach {label kind} {VCD vcd {SPICE RAW} raw {所选波形 PWL} pwl} {
+    .menu.file.waveforms add command -label $label -command [list savefile $kind ".$kind"]
+}
+menu .menu.file.formats -tearoff 0
+.menu.file add cascade -label {导出位图或打印文件} -menu .menu.file.formats
+foreach {label ext} {PNG .png JPEG .jpg BMP .bmp PDF .pdf PostScript .ps} {
+    .menu.file.formats add command -label $label -command [list savefile svg $ext]
+}
 .menu.file add separator
 .menu.file add command -label 退出 -command {destroy .}
 menu .menu.view -tearoff 0
@@ -278,7 +372,8 @@ foreach {value name} {Binary 二进制 Octal 八进制 Hex 十六进制 Unsigned
 .menu.view add command -label {结束对比} -command {request compare off}
 menu .menu.analysis -tearoff 0
 .menu add cascade -label 分析 -menu .menu.analysis
-foreach {name op} {波形计算器 eq 采样表 samples 区间测量 measure 幅度频谱（FFT） fft 直方图 hist 眼图 eye 微分 deriv 积分 integ} {
+.menu.analysis add command -label {统计眼概率图…} -command {request stateye}
+foreach {name op} {PWL激励编辑器 pwl 波形计算器 eq 采样表 samples 区间测量 measure 幅度频谱（FFT） fft 直方图 hist 眼图 eye 微分 deriv 积分 integ} {
     .menu.analysis add command -label $name -command [list analyze $op]
 }
 ttk::frame .bar -padding 5

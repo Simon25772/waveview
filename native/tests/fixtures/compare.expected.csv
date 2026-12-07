@@ -1,0 +1,17 @@
+规则,参考,目标,信号,判定,有效点数,超差点数,最大绝对差,首个超差坐标,横轴单位,说明
+baseline,ref.raw,changed.raw,v(in),FAIL,4,1,4.0,3e-09,s,
+baseline,ref.raw,changed.raw,v(out),FAIL,4,1,0.4,2e-09,s,
+grid,ref.raw,changed.raw,v(out),FAIL,3,3,0.4,1.5000000000000002e-09,s,
+edge,ref.raw,changed.raw,v(out),FAIL,1,1,0.4,2e-09,s,
+glitch,ref.raw,changed.raw,v(out),PASS,4,0,0.4,,s,
+adc,ref.raw,changed.raw,v(out),FAIL,4,1,,2e-09,s,
+gated,ref.raw,changed.raw,v(out),FAIL,1,1,0.4,2e-09,s,
+mapping,ref.raw,changed.raw,v(out),FAIL,2,2,1.5,1e-09,s,
+baseline,ref.raw,changed.raw,v(out),PASS,5,0,0.4,,s,
+logic,bus.vcd,changed.vcd,top.lane[2:0],FAIL,4,2,,1e-09,s,
+masked,bus.vcd,changed.vcd,top.lane[2:0],PASS,4,0,,,s,
+bound,,changed.raw,v(in),FAIL,4,3,1.1,0.0,s,
+bound,,changed.raw,v(out),FAIL,4,1,0.1,0.0,s,
+envelope,ref.raw,changed.raw,v(in),FAIL,4,1,1.75,3e-09,s,
+monotone,,changed.raw,v(in),PASS,4,0,,,s,
+pattern,,bus.vcd,top.a,PASS,3,0,,0.0,s,匹配位置 0

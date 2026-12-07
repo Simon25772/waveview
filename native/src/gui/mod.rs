@@ -2,7 +2,9 @@ mod browser;
 mod chart;
 mod dialogs;
 mod model;
+mod pwl;
 mod rf;
+mod stateye;
 mod views;
 
 use self::{
@@ -29,7 +31,7 @@ enum Job {
     Reload(Arc<Run>, Tab),
     Save(PathBuf, Session),
     Portable(PathBuf, Vec<(Arc<Run>, crate::io::LegacyView)>, usize),
-    Export(PathBuf, Arc<Run>, Vec<usize>, bool),
+    Export(PathBuf, Arc<Run>, Vec<usize>, String),
     Svg(PathBuf, Page),
     Measure(Arc<Run>, usize, [f64; 2], Option<f64>),
 }
@@ -139,9 +141,11 @@ fn process(job: Job) -> Result<Event, String> {
             }
             Ok(Event::Message(format!("已导出 {}", path.display())))
         }
-        Job::Export(path, run, ids, mat) => {
-            if mat {
+        Job::Export(path, run, ids, kind) => {
+            if kind == "mat" {
                 session::atomic_write(&path, |out| crate::io::write_mat(out, &run.data, &ids))?;
+            } else if matches!(kind.as_str(), "raw" | "vcd" | "pwl") {
+                crate::io::write_traces(&path, &run.data, &ids, &kind)?;
             } else {
                 session::export_csv(&path, &run.data, &ids)?;
             }
@@ -202,7 +206,9 @@ struct App {
     status: String,
     table: bool,
     eye_editor: Option<String>,
+    stat_eye: Option<stateye::Window>,
     rf_editor: Option<session::RfView>,
+    pwl: Option<pwl::Window>,
     equation: Option<String>,
     range_editor: Option<[String; 2]>,
     measure: Option<Measurement>,
@@ -243,7 +249,9 @@ impl App {
             status: String::new(),
             table: false,
             eye_editor: None,
+            stat_eye: None,
             rf_editor: None,
+            pwl: None,
             equation: None,
             range_editor: None,
             measure: None,
@@ -295,6 +303,7 @@ impl App {
         self.range_editor = None;
         self.eye_editor = None;
         self.rf_editor = None;
+        self.stat_eye = None;
         self.equation = None;
     }
     fn save(&mut self) {
@@ -343,10 +352,19 @@ impl App {
             return;
         }
         let page = &self.pages[self.active];
-        let job = if kind == "svg" {
+        let job = if matches!(kind, "svg" | "png" | "jpg" | "bmp" | "pdf" | "ps") {
             Job::Svg(path, page.clone())
         } else {
-            Job::Export(path, page.run.clone(), page.shown.clone(), kind == "mat")
+            Job::Export(
+                path,
+                page.run.clone(),
+                if kind == "pwl" {
+                    page.highlight.into_iter().collect()
+                } else {
+                    page.shown.clone()
+                },
+                kind.to_owned(),
+            )
         };
         self.send(job);
     }
@@ -357,6 +375,14 @@ impl App {
         }
         let name = match kind {
             "svg" => "waveform.svg",
+            "png" => "waveform.png",
+            "jpg" => "waveform.jpg",
+            "bmp" => "waveform.bmp",
+            "pdf" => "waveform.pdf",
+            "ps" => "waveform.ps",
+            "vcd" => "traces.vcd",
+            "raw" => "traces.raw",
+            "pwl" => "stimulus.pwl",
             "mat" => "samples.mat",
             "wvs" => "workspace.wvs",
             _ => "samples.csv",
@@ -467,6 +493,14 @@ impl App {
                         ui.close_menu();
                         self.file_dialog();
                     }
+                    if ui.button("在 Tcl 控制台打开源文件…").clicked() {
+                        ui.close_menu();
+                        if let Err(error) = crate::ace::open_console_window(
+                            self.pages[self.active].run.source.as_deref(),
+                        ) {
+                            self.status = error;
+                        }
+                    }
                     if ui.button("保存自包含工作区…").clicked() {
                         ui.close_menu();
                         self.export_dialog = Some("wvs");
@@ -484,6 +518,36 @@ impl App {
                     {
                         ui.close_menu();
                         self.reload();
+                    }
+                    ui.menu_button("导出位图或打印文件", |ui| {
+                        for (label, kind) in [
+                            ("PNG…", "png"),
+                            ("JPEG…", "jpg"),
+                            ("BMP…", "bmp"),
+                            ("PDF…", "pdf"),
+                            ("PostScript…", "ps"),
+                        ] {
+                            if ui.button(label).clicked() {
+                                ui.close_menu();
+                                self.export_dialog = Some(kind);
+                            }
+                        }
+                    });
+                    ui.menu_button("导出仿真信号", |ui| {
+                        for (label, kind) in [
+                            ("VCD…", "vcd"),
+                            ("SPICE RAW…", "raw"),
+                            ("所选波形 PWL…", "pwl"),
+                        ] {
+                            if ui.button(label).clicked() {
+                                ui.close_menu();
+                                self.export_dialog = Some(kind);
+                            }
+                        }
+                    });
+                    if ui.button("PWL 激励编辑器…").clicked() {
+                        ui.close_menu();
+                        self.open_pwl();
                     }
                     if ui.button("导出波形图 SVG…").clicked() {
                         ui.close_menu();
@@ -621,6 +685,10 @@ impl App {
                             self.transform(op);
                         }
                     }
+                    if ui.button("统计眼概率图…").clicked() {
+                        self.open_stateye(ui.ctx());
+                        ui.close_menu();
+                    }
                     if ui.button("眼图…").clicked() {
                         let p = &self.pages[self.active];
                         self.eye_editor = Some(((p.range[1] - p.range[0]) / 16.).to_string());
@@ -707,7 +775,9 @@ impl App {
                 self.show_charts(ui);
             });
         self.dialogs(ctx);
+        self.stateye_window(ctx);
         self.rf_dialog(ctx);
+        self.pwl_dialog(ctx);
     }
 }
 

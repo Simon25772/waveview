@@ -21,6 +21,9 @@ struct Api {
         *const c_char,
         c_int,
     ) -> *const c_char,
+    get_channel: unsafe extern "C" fn(c_int) -> *mut c_void,
+    set_channel: unsafe extern "C" fn(*mut c_void, c_int),
+    register_channel: unsafe extern "C" fn(Interp, *mut c_void),
     create: unsafe extern "C" fn() -> Interp,
     delete: unsafe extern "C" fn(Interp),
     init: unsafe extern "C" fn(Interp) -> c_int,
@@ -154,6 +157,9 @@ unsafe fn bind(lib: Library, library_path: &Path) -> Result<Api, String> {
         script_library,
         setvar: symbol!("Tcl_SetVar2"),
         create: symbol!("Tcl_CreateInterp"),
+        get_channel: symbol!("Tcl_GetStdChannel"),
+        set_channel: symbol!("Tcl_SetStdChannel"),
+        register_channel: symbol!("Tcl_RegisterChannel"),
         delete: symbol!("Tcl_DeleteInterp"),
         init: symbol!("Tcl_Init"),
         command: symbol!("Tcl_CreateCommand"),
@@ -242,9 +248,17 @@ unsafe fn variable(api: &Api, i: Interp, name: &str) -> String {
         CStr::from_ptr(p).to_string_lossy().into_owned()
     }
 }
-pub(super) fn run(script: &Path, arg: &str) -> Result<(), String> {
+pub(super) fn run(script: &Path, arg: &str, gui: bool) -> Result<i32, String> {
     let api = api()?;
     let mut state = State::new(arg);
+    if let Some(path) = std::env::var_os("WAVEVIEW_SPXRC") {
+        state
+            .preferences
+            .load_startup(std::path::Path::new(&path))?;
+    }
+    if gui {
+        state.graph = Some(super::graph::Graph::new());
+    }
     let script = CString::new(script.to_str().ok_or("Tcl script path requires Unicode")?)
         .map_err(|e| e.to_string())?;
     unsafe {
@@ -262,7 +276,11 @@ pub(super) fn run(script: &Path, arg: &str) -> Result<(), String> {
         if (api.init)(i) != 0 {
             return Err(variable(api, i, "errorInfo"));
         }
-        for &cmd in super::COMMANDS {
+        for &cmd in super::COMMANDS
+            .iter()
+            .chain(super::preferences::COMMANDS)
+            .chain(if gui { super::graph::COMMANDS } else { &[] })
+        {
             let name = CString::new(cmd).unwrap();
             (api.command)(
                 i,
@@ -276,16 +294,55 @@ pub(super) fn run(script: &Path, arg: &str) -> Result<(), String> {
         if (api.eval)(i, setup.as_ptr(), 0) != 0 {
             return Err(variable(api, i, "errorInfo"));
         }
+        if gui {
+            // Aqua Tk installs console channels when the binary is started with redirected I/O.
+            // Retain the original Tcl channels in this interpreter so ACE prints to its caller.
+            let channels = [2, 4, 8].map(|kind| {
+                let ch = (api.get_channel)(kind);
+                if !ch.is_null() {
+                    (api.register_channel)(i, ch);
+                }
+                (kind, ch)
+            });
+            let ui = CString::new(concat!(
+                include_str!("graph/ui.tcl"),
+                "\n",
+                include_str!("graph/keyboard.tcl"),
+                "\n",
+                include_str!("graph/console.tcl")
+            ))
+            .unwrap();
+            let status = (api.eval)(i, ui.as_ptr(), 0);
+            for (kind, ch) in channels {
+                if !ch.is_null() {
+                    (api.set_channel)(ch, kind);
+                }
+            }
+            if status != 0 {
+                return Err(variable(api, i, "errorInfo"));
+            }
+        }
         if (api.file)(i, script.as_ptr()) != 0 {
             let code = variable(api, i, "errorCode");
-            if code == "WAVEFORM EXIT 0" {
-                return Ok(());
-            }
             if let Some(status) = code.strip_prefix("WAVEFORM EXIT ") {
-                return Err(format!("script exited with status {status}"));
+                return status
+                    .parse()
+                    .map_err(|_| format!("invalid exit status {status}"));
             }
             return Err(variable(api, i, "errorInfo"));
         }
+        if gui {
+            let wait = c"if {![catch {winfo exists .} mapped] && $mapped} {::waveformstudio::refresh; tkwait window .}";
+            if (api.eval)(i, wait.as_ptr(), 0) != 0 {
+                return Err(variable(api, i, "errorInfo"));
+            }
+            let code = variable(api, i, "::waveformstudio::exitStatus");
+            if !code.is_empty() {
+                return code
+                    .parse()
+                    .map_err(|_| format!("invalid exit status {code}"));
+            }
+        }
     }
-    Ok(())
+    Ok(0)
 }

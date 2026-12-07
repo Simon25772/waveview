@@ -13,11 +13,19 @@ fn b04_ace_reference_transcripts() {
         "eye.raw",
         "bus.vcd",
         "rf.s2p",
+        "noise.s2p",
         "adch.raw",
         "adc.raw",
         "linear_real.raw",
         "linear_complex.raw",
         "dac_static.raw",
+        "transfer.raw",
+        "stepresp.raw",
+        "timing.raw",
+        "hb_amp.hb0",
+        "hb_dbm.hb0",
+        "hb_noise.pn0",
+        "pn_scaled.pn0",
     ] {
         fs::copy(reference.join(name), work.path().join(name)).unwrap();
     }
@@ -45,6 +53,9 @@ fn b04_ace_reference_transcripts() {
         "user_function",
         "spectral",
         "rf",
+        "circles",
+        "noise",
+        "rf_families",
         "equation_bus",
         "adc_harmonics",
         "dac_linearity",
@@ -52,6 +63,12 @@ fn b04_ace_reference_transcripts() {
         "converters",
         "dsp",
         "sweep_eq",
+        "preferences",
+        "step_metrics",
+        "edge_formulas",
+        "transfer",
+        "carrier_noise",
+        "harmonic_eq",
     ] {
         let run = Command::new(env!("CARGO_BIN_EXE_waveview-rust"))
             .current_dir(work.path())
@@ -85,9 +102,15 @@ fn b04_ace_reference_transcripts() {
             name,
             "spectral"
                 | "rf"
+                | "circles"
+                | "noise"
+                | "rf_families"
                 | "equation_bus"
                 | "adc_harmonics"
                 | "dac_linearity"
+                | "step_metrics"
+                | "edge_formulas"
+                | "harmonic_eq"
                 | "power_equations"
                 | "converters"
                 | "dsp"
@@ -172,7 +195,19 @@ fn compare_numeric_transcript(suite: &str, output: &str, expected: &str) {
                     },
                     4e-13 * peak + 1e-22,
                 ),
-                "rf" => (1e-10, 1e-13),
+                "rf" | "noise" | "circles" | "rf_families" => (1e-10, 1e-13),
+                "step_metrics" | "edge_formulas" => (5e-11, 2e-22),
+                // References encode negative real phasors through phase, giving a
+                // residual imaginary part (sin(-pi)). Their inferred low-power
+                // coordinates differ from the POST coordinates by 4.6 ppb.
+                "harmonic_eq" => (
+                    8e-9,
+                    if parity == 1 && name.contains("imag(signalAtFreq") {
+                        3e-16
+                    } else {
+                        5e-20
+                    },
+                ),
                 "power_equations" => (2e-11, 2e-13),
                 "dac_linearity" => (1e-9, 1e-12),
                 "equation_bus" => (5e-10, 2e-22),
@@ -194,6 +229,94 @@ fn compare_numeric_transcript(suite: &str, output: &str, expected: &str) {
                     "{label}: {a} differs from {b}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn b04_statistical_eye_probability_matrices() {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests");
+    let script = tests.join("reference/stateye_metrics.tcl");
+    for stem in ["stateye-link", "stateye-loaded"] {
+        let result = Command::new(env!("CARGO_BIN_EXE_waveview-rust"))
+            .arg("-ace_no_gui")
+            .arg(&script)
+            .arg("-ace_cmd_arg")
+            .arg(tests.join(format!("fixtures/{stem}.dat.gz")))
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&result.stderr);
+        if error.contains("ACE requires Tcl") && std::env::var_os("WAVEVIEW_TCL_LIBRARY").is_none()
+        {
+            return;
+        }
+        assert!(result.status.success(), "{error}");
+        let expected =
+            fs::read_to_string(tests.join(format!("reference/{stem}.expected"))).unwrap();
+        assert_eq!(
+            String::from_utf8(result.stdout)
+                .unwrap()
+                .replace("\r\n", "\n"),
+            expected
+        );
+    }
+}
+
+#[test]
+fn catalog_eye_oracle_subset_and_independent_workflows() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/reference");
+    let run = Command::new(env!("CARGO_BIN_EXE_waveview-rust"))
+        .current_dir(&root)
+        .args(["-ace_no_gui", "catalog_eye.tcl"])
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&run.stderr);
+    if error.contains("ACE requires Tcl") && std::env::var_os("WAVEVIEW_TCL_LIBRARY").is_none() {
+        return;
+    }
+    assert!(run.status.success(), "{error}");
+    let out = String::from_utf8(run.stdout).unwrap();
+    let native = fs::read_to_string(root.join("catalog_eye.native")).unwrap();
+    // This transcript was captured from the previous Waveform Studio application.
+    // Its data-derived eye width, phase, aperture and mask differ from the b04 algorithm.
+    let studio = fs::read_to_string(root.join("catalog_eye.studio")).unwrap();
+    let lines: Vec<_> = out.lines().collect();
+    let original: Vec<_> = native.lines().collect();
+    assert_eq!(lines.len(), 22);
+    assert_eq!(original.len(), 22);
+    assert_eq!(studio.lines().count(), 22);
+    // All three create calls, all three large masks, and the automatic-UI small mask.
+    for n in [1, 6, 8, 13, 15, 19, 20] {
+        assert_eq!(lines[n - 1], original[n - 1], "b04 line {n}");
+    }
+    for (i, (actual, expected)) in lines.iter().zip(studio.lines()).enumerate() {
+        if actual.starts_with("RES ") {
+            let value = |line: &str| {
+                line.rsplit_once('<')
+                    .unwrap()
+                    .1
+                    .trim_end_matches('>')
+                    .parse::<f64>()
+                    .unwrap()
+            };
+            assert_eq!(actual.split('<').next(), expected.split('<').next());
+            let (a, b) = (value(actual), value(expected));
+            assert!(
+                (a - b).abs() <= b.abs() * 2e-11 + 2e-25,
+                "independent eye measurement on line {}: {a} != {b}",
+                i + 1
+            );
+        } else if actual.starts_with("TEXT ") {
+            let pairs = |line: &str| {
+                line.trim_start_matches("TEXT ")
+                    .replace(['{', '}', '\\'], " ")
+                    .split_whitespace()
+                    .map(|v| v.parse::<f64>().unwrap())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(pairs(actual), pairs(expected));
+        } else {
+            assert_eq!(*actual, expected);
         }
     }
 }
