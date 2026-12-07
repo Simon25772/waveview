@@ -1,0 +1,12 @@
+CHECK seek -1n 0 -1e-09 2
+CHECK move sx_scan_next 1 8e-10 1
+CHECK seek -1n 0 -1e-09 2
+CHECK move sx_scan_prev 0 -1e-09 2
+CHECK seek 1.25n 1 1.25e-09 2.5
+CHECK move sx_scan_next 1 2e-09 5
+CHECK seek 1.25n 1 1.25e-09 2.5
+CHECK move sx_scan_prev 1 8e-10 1
+CHECK seek 8n 0 8e-09 1
+CHECK move sx_scan_next 0 8e-09 1
+CHECK seek 8n 0 8e-09 1
+CHECK move sx_scan_prev 1 6e-09 1

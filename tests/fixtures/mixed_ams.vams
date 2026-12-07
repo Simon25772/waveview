@@ -1,0 +1,16 @@
+`include "disciplines.vams"
+`timescale 1ns/1ps
+module ams_bridge;
+reg drive;
+electrical node;
+initial begin
+  drive=0;
+  #1 drive=1;
+  #3 drive=0;
+  #4 $finish;
+end
+analog begin
+  V(node) <+ transition(drive ? 1.0 : 0.0, 0.0, 10p);
+  @(cross(V(node)-0.5, +1)) $strobe("ANALOG RISE %g", $abstime);
+end
+endmodule

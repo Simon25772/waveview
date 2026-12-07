@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+launcher=$(readlink -f -- "$0")
+bundle=$(dirname -- "$launcher")
+if [ -f "$bundle/app/waveview.py" ]; then
+    base="$bundle"
+    app="$bundle/app/waveview.py"
+    python="$bundle/python/bin/python3"
+else
+    base="${WAVEFORM_STUDIO_HOME:-$HOME/.local/share/waveform-studio}"
+    python="$base/runtime-py311/bin/python"
+    app="$base/current/app/waveview.py"
+fi
+if [ -d "$base/perl5/lib" ]; then
+    export PERL5LIB="$base/perl5/lib${PERL5LIB:+:$PERL5LIB}"
+fi
+case "${LC_ALL:-}" in
+    C.UTF-8|C.utf8)
+        if ! LC_ALL=C locale -a | grep -Eiq '^C\.utf-?8$'; then
+            export LC_ALL=en_US.UTF-8
+        fi ;;
+esac
+exec "$python" -B "$app" "$@"

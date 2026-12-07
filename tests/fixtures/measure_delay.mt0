@@ -1,0 +1,12 @@
+$DATA1 SOURCE='PrimeSim HSPICE' VERSION='S-2021.09-SP1 linux64' PARAM_COUNT=0
+.TITLE '* authored delayed pulse pair for independent hspice .measure comparisons.'
+ edge2            delay            pwidth           neg_delay       
+ lastfall         aftertd          atval            sample_edge     
+ meanval          rmsvalue         charge_v         maxval          
+ minval           peakpeak         scaled           inherited       
+ reltd            temper           alter#          
+  4.500000000e-09  4.000000000e-10  1.200000000e-09 -4.000000000e-10
+  8.700000000e-09  5.700000000e-09    0.5000000000     1.0000000000 
+    0.4000000000     0.6146362972   2.400000000e-09    1.0000000000 
+    0.               1.0000000000     0.8000000000   4.000000000e-10
+  4.000000000e-10   25.0000000000  1               

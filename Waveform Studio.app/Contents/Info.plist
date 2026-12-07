@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleExecutable</key>
+	<string>launch</string>
+	<key>CFBundleIdentifier</key>
+	<string>local.entrypary.waveform-studio</string>
+	<key>CFBundleName</key>
+	<string>Waveform Studio</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.5.0</string>
+	<key>CFBundleVersion</key>
+	<string>5</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Waveform Studio Workspace</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>wvs</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Waveform and Simulation Data</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>sx</string>
+				<string>vcd</string>
+				<string>raw</string>
+				<string>fst</string>
+				<string>ghw</string>
+				<string>csdf</string>
+				<string>psfascii</string>
+				<string>psfbin</string>
+				<string>tr0</string>
+				<string>ac0</string>
+				<string>sw0</string>
+				<string>mt0</string>
+				<string>s1p</string>
+				<string>s2p</string>
+				<string>s4p</string>
+				<string>ts</string>
+				<string>pwl</string>
+				<string>cti</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

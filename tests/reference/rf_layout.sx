@@ -1,0 +1,18 @@
+wdf 0 "loop.raw" load=used
+scalar list
+waveview_begin 1  horiz  mntr_b=66 style=1 "name=waveview 2"
+  panel_begin linear pidx=0 ridx=0 cidx=0 topname=0 npos=66 spath=name+file complex=mag ptitle="Panel 1:1" xlabel="frequency(-)" ylabel="Mag(V)" xmin=1e+00 xmax=6.4e+01
+    line src=wdf lidx=0 fidx=0 "delim=." sigtype=1 "name=v(out)" attr=0:0:1:0 disp=show
+  panel_end
+waveview_end
+waveview_begin 2  horiz  mntr_b=66 style=1 "name=waveview 3"
+  panel_begin polar pidx=0 ridx=0 cidx=0 topname=0 npos=66 spath=name+file ptitle="Panel 1:1"
+    line src=wdf lidx=0 fidx=0 "delim=." sigtype=1 "name=v(out)" attr=0:0:1:0 disp=show
+  panel_end
+waveview_end
+waveview_begin 3  horiz  mntr_b=66 style=1 "name=waveview 4"
+  panel_begin smith pidx=0 ridx=0 cidx=0 topname=0 npos=66 spath=name+file ptitle="Panel 1:1" ymin=0e+00 ymax=3.56e+02 normz=5e+01 data=z plot=z
+    line src=wdf lidx=0 fidx=0 "delim=." sigtype=1 "name=v(out)" attr=0:0:1:0 disp=show
+  panel_end
+waveview_end
+browserOpened

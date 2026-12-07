@@ -1,0 +1,59 @@
+Title: Two measured settling responses
+Plotname: Transient Analysis
+Flags: real
+No. Variables: 2
+No. Points: 25
+Variables:
+0 time time
+1 v(out) voltage
+Values:
+0 0e-9
+ 0
+1 1e-9
+ 0
+2 2e-9
+ 0.4
+3 3e-9
+ 0.9
+4 4e-9
+ 1.25
+5 5e-9
+ 1.1
+6 6e-9
+ 0.98
+7 7e-9
+ 1.015
+8 8e-9
+ 1.0
+9 9e-9
+ 1.0
+10 10e-9
+ 0.7
+11 11e-9
+ 0.1
+12 12e-9
+ 0
+13 13e-9
+ -0.2
+14 14e-9
+ 0
+15 15e-9
+ 0
+16 16e-9
+ 0.3
+17 17e-9
+ 1
+18 18e-9
+ 1.13
+19 19e-9
+ 1.08
+20 20e-9
+ 0.94
+21 21e-9
+ 0.98
+22 22e-9
+ 1.0
+23 23e-9
+ 1.0
+24 24e-9
+ 1.0

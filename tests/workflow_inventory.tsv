@@ -1,0 +1,88 @@
+chapter	pages	id	workflow	status	entry	evidence	acceptance_or_gap
+1	30–45	launch	用桌面和命令行启动并打开输入	C	Finder 打开应用；Contents/MacOS 启动器	batch_tcl.script_exit_and_errors	打开 RAW 并以批处理退出码区分成功和失败
+1	34–39	matlab	在 MATLAB 进程内调用波形 API	M	文件打开 MAT；分析→信号处理与数据转换	processing.native_mat_and_m_script	可交换 MAT v4 数据和 M 脚本，缺少由 MATLAB 直接查询活动波形的运行时接口
+1	40–41	file_shell	自定义系统和文件选择器的打开方式	P	文件→自定义文件类型／打开波形	desktop_workflows.custom_file_type_used_on_reopen;Info.plist	自定义扩展名组可保存、重开并在打开对话框中生效。Windows Send To 未覆盖。
+1	46	session	保存并重开源关联视图和独立工作区	C	文件→保存工作区／保存当前视图为 WaveView SX／打开会话	tcl_views.multiple_sx_views_and_object_restore;large_samples.snapshot_source_replacement_export_and_standalone_session;desktop_workflows.desktop_plot_mask_export_and_session	重开源关联 SX 的多个视图、独立面板范围与眼图元数据；独立工作区可在原始数据文件被移走后重新打开
+1	47–48	history	从历史中找回文件并重放操作	C	文件→最近打开；视图→操作记录与重放	session_history.source_view_roundtrip	选择日志保存位置并重放已记录的打开、显示和测量动作
+1	49–54	shell	在信号浏览器、波形、工具和设置之间切换	C	主窗的文件／视图／分析菜单与左侧浏览器	workflow_inventory.menu_routes;signal_browser.select_dataset_and_scopes_from_tree	从混合数据切换文件和作用域，然后打开工具和设置窗口
+1	54	ace	在交互控制台和批处理中执行 ACE 脚本	P	文件→Tcl 脚本工作台；启动器 -ace_no_gui	batch_tcl.reference_transient;tcl_views.headless_reference	相同示例可执行并返回真实数据，未实现全部原版 ACE 过程
+3	69–74	findplot	用层级、文本过滤和高亮选择轨道并绘制	C	左侧层级树与信号列表，浏览模式拖到图中	signal_browser.drag_group_to_middle_and_restore_file;browser_files.siglist_and_filter_pinning	在过滤结果中多选并插入图中指定位置，恢复或固定过滤串
+3	73–76	file_groups	将波形文件分组、书签化并切换活动文件	C	文件→文件分组／文件书签；左侧树选文件	browser_files.group_gathers_matching_signals_and_roundtrips_bookmark	从组中找同名信号，重开书签后定位文件
+3	74,79	siglists	保存和恢复一组命名信号供再次展示	C	文件→保存信号列表／打开信号列表	browser_files.siglist_and_filter_pinning	重开 .sig 后比较实际显示的信号名称及顺序
+3	76,79	march	跟踪文件更新并刷新已有波形	C	文件→重新载入当前数据／跟踪更新波形	browser_files.marching_refreshes_an_inactive_source_without_switching_files	在第二个文件活动时刷新第一个文件并检查游标和活动选择
+3	76–77,80,88	report_graph	输出屏幕图、批量图和适合打印的页面	P	文件→打印多图或保存 PDF／导出波形图	desktop_workflows.histogram_report_graph_selection_and_pdf;desktop_workflows.desktop_plot_mask_export_and_session	真实图窗导出 SVG、位图和多页 PDF，横向两图分页已渲染验证。实际纸张成品、打印队列和全部原版页眉设置待核对。
+3	77–79	export_samples	按轨道导出可再读的样点和逻辑激励	C	文件→样本 CSV／导出 VCD／导出 SPICE PWL	waveforms.sample_csv_roundtrip_restores_logic_width_and_empty_traces;batch_tcl.native_multibit_pwl_export	重开导出样本，对比时标、数值与未知逻辑
+3	80,87–88	trace_style	管理轨道标签、颜色、线型、点和标题	P	视图→交互测量面板；面板属性；Tcl 脚本工作台	tcl_views.original_session_handles_and_native_canvas;typed_panels.log_coordinates_gui_measure_menu_and_round_trip	样式能实际落图并恢复，部分颜色、线型只从脚本设置
+3	81–90	windows	新增、命名、清空、切换、拆分与重排视图	C	视图→交互测量面板／多面板布局；视图标签右键	navigation_links.linked_runs_and_independent_windows;tcl_views.multiple_sx_views_and_object_restore	拖动标签、拆分为独立窗口，再停靠并还原会话
+3	87–90	sync	在选定面板和独立窗口间联动时间轴与游标	C	交互测量面板→设置联动组；面板右键联动	navigation_links.detached_chart_gestures_and_shared_cursor	不同源文件使用相同组，拖动光标或缩放后比较物理时间
+3	90	drawing	在图上添加、移动、编辑和保存文字与图形	C	主图或者交互面板右键→绘图	plot_notes.mouse_notes_shapes_and_session	拖动图形端点，保存工作区并还原几何坐标
+3	91–98	table_data	在信号、比较与方程表中查阅和整理行列	P	视图→数据表；分析→波形回归比较	editor_tools.independent_grid_and_mnemonics;table_view.py	分页、复制和 CSV 导出可用，缺少通用隐藏行、升降序、多表联动的方程统计编辑器
+3	98–123	compare	建立黄金和目标规则并比较两份波形	P	分析→编辑并运行检查规则／波形回归比较	wave_checks.global_mapping_and_inherited_options;wave_checks.control_grid_and_glitch_duration	覆盖时轴映射、容差、采样和逻辑未知态，完整原版选项及差异标记配色尚未验证
+3	113–123	assertions	检查单调、界限、包络及逻辑模式并定位违规	C	分析→编辑并运行检查规则→运行／定位波形／导出结果	wave_checks.reference_bounds_envelope_and_logic_pattern;wave_checks.reference_rule_classification	运行四类规则，选中结果并检查触发的波形与坐标
+4	124–129,165–167	panels	组织可复用面板组并移动、复制和重排曲线	P	视图→多面板布局／交互测量面板	panel_layouts.layout_edit_switch_zoom_and_save;navigation_links.select_line_and_move_anchor_pair	分组和布局模板可保存，未实现原版全部面板集合折叠与跨视图面板复制语义
+4	129–135,140–141	axes	缩放、平移、恢复，调格线、范围和双轴	P	视图→交互测量面板，滚轮／拖框／右键面板	advanced_graph.current_scaling_persisted_and_zoom_undo;typed_panels.log_coordinates_gui_measure_menu_and_round_trip	全范围、对数轴与电流右轴有读数并可保存，缩放撤销恢复旧区间，逐面板字号与高度策略尚不完整
+4	135,142–143,167	paramxy	选择另一条信号为 X 绘制参数轨迹	C	交互测量面板右键→选择参数图横轴；分析→眼图、直方图与 X-Y 图	typed_panels.parametric_hidden_x_wave_and_cross_file_session	用不同网格的两条信号生成参数图，保存隐藏的 X 轨道引用
+4	136–140	render_mode	选择模拟、逻辑、点、柱和多种信号命名方式	P	主图总线进制；交互测量面板和脚本的点及别名设置	typed_panels.log_coordinates_gui_measure_menu_and_round_trip;editor_tools.independent_grid_and_mnemonics	支持逻辑、模拟、样点等，缺少全部 RTF 逻辑、模拟柱图、名称裁剪与网名组合
+4	143–145	transform	从选定时域数据进行频域转换并绘制结果	C	分析→自动测量与波形计算→FFT 频谱；方程与宏	waveforms.fft_frequency_and_amplitude_with_nanosecond_axis;formula_spectral.original_waveforms_through_cli	已知频率正弦转换后核查谱峰、频率单位和反变换
+4	146–148,159–161	conversion	在模拟波形、比特和总线编码之间转换	C	分析→模拟转数字／数字转模拟／信号处理与数据转换	processing.quantization_saturation_unknown_and_noninteger_grid;processing.concat_extract_and_resampled_dac	对不规则采样和总线未知位执行转换并检查结果
+4	148–156	fold	触发折叠眼图，查看点、轨迹和原始来源	P	分析→眼图触发与测量／眼图、直方图与 X-Y 图	tcl_eye.twophase_ensemble_against_original;desktop_workflows.desktop_plot_mask_export_and_session	多种触发和折叠可用，原版逐点回溯原始轨道及全部展开控制未覆盖
+4	155–156,161–162	histogram	生成幅值、眼高或边沿交点分布	P	分析→眼图、直方图与 X-Y 图；交互测量面板→交点抖动直方图	advanced_graph.drag_length_and_plot_distributions;typed_panels.original_and_exports	幅值和交点可绘制，眼高分布与全部原版分箱方式未经验证
+4	159–160,679	bus_names	为多比特码值指定助记名并保留未知位	C	视图→总线助记符；主图总线进制	editor_tools.independent_grid_and_mnemonics	设置映射并切换显示，同一逻辑值在主图和列表中可辨别
+4	162–163	rf_plot	绘制 Smith 和极坐标并读取复数轨迹	C	分析→Smith 圆图与极坐标；交互测量面板	rf_panels.original_projections_polar_readouts_and_saved_grid	实部、虚部和阻抗归一化坐标符合参考数据
+4	163–168	sweep_plot	按真实扫描参数显示二维多条轨迹、曲面和切片	C	分析→多维扫描图	sweep_charts.live_surface_contours_and_outer_slice;sweep_charts.grid_uses_true_parameters_irregular_coordinates_and_unit_conversion	切换外层参数，核对非均匀参数轴上的曲面与等高线
+4	165,170,645–648	stat_plots	用散点、成对关系和 Q-Q 图审查样本分布	C	分析→眼图、直方图与 X-Y 图→Pareto／Q-Q	statistical_tools.coordinate_join_and_qq;statistical_tools.sweep_parameter_and_missing_channel	选择多个输入，比较散点矩阵、分位数坐标和缺失数据处理
+4	168–169	clock_jitter	选择参考及目标边沿，量化时钟周期与相位误差	C	分析→自动测量与波形计算→时序与抖动	timing.jitter_against_explicit_reference;timing.jitter_resets_at_unknown_segment	验证显式参考时钟、不同边沿及未知间隔对结果的影响
+4	171–173	scan	按层级或采样条件搜索，并缩减波形数据	P	信号列表过滤；分析→信号处理与数据转换；Tcl 脚本工作台	tcl_results.waveform_reduction_matches_reference_and_stays_separate;signal_browser.direct_plot_retains_native_shift_range_selection	直接绘制和数据缩减已验证，原版组合扫描设置及搜索结果矩阵未对应
+5	175–181,184	cursor	设置、拖动、命名和吸附坐标游标	P	主图游标 A/B；视图→游标与监测器	monitors.drag_both_directions_monitor_updates_and_roundtrip;amplitude_axis.marker_transform_on_manual_log_track	支持命名横纵游标和锁定位置，成对保持固定间距及三维曲面专用游标未完整覆盖
+5	180–184	cross_cursor	读取水平交点、交叉坐标并跳到相邻事件	P	主图右键横／交叉游标；视图→游标与监测器	monitors.crossings_held_steps_plateaus_and_gaps;plot_notes.reference_commands_and_original_session	采样、平台和缺口均有用例，全部水平游标导出和修饰项未验证
+5	184–187	monitor	把游标读数、斜率或区间统计绑定到动态监测	P	视图→游标与监测器	monitors.drag_both_directions_monitor_updates_and_roundtrip	窗内更新可复查，监测表批量导出及原版格式未验证
+5	187–190	measure_management	安放、调整、删除、保存并导出动态测量	P	视图→交互测量面板，右键图例或拖锚点；分析→自动测量	advanced_graph.drag_length_and_plot_distributions;advanced_graph.reference_power_edges_and_sweeps;tcl_views.multiple_sx_views_and_object_restore	原版 53 个 sx_gmeas_* 名称可枚举；长度拖动、跨扫与测量衍生图均有实测，收藏、独立字体及逐项导出控制仍不完整
+5	193–197	geom	量取数据坐标、距离、脉宽、Y 差与范围	P	交互测量面板右键→测量／参考轨道	advanced_graph.original_versus_delay_and_zero_length;advanced_graph.swept_ydiff;typed_panels.graphical_statistics_edges_and_decibel_axes	两锚点独立可拖，读数按数据坐标计算；原版像素吸附可导致不同的初始端点与长度
+5	197–206	edge	测量边沿延迟、周期、频率、占空比、抖动和转换时间	P	交互测量面板右键→测量，分析→自动测量与波形计算→时序与抖动	advanced_graph.reference_power_edges_and_sweeps;advanced_graph.original_versus_delay_and_zero_length;timing.opposite_edges_and_boundary_interpolation	参考窗口部分浮点及非周期边沿的匹配与原版存在差异
+5	203–206	settle	测量过冲、反冲和稳态进入时间	C	交互测量面板右键→测量；分析→自动测量与波形计算→测量重放	typed_panels.graphical_statistics_edges_and_decibel_axes;replay.step_direction_and_last_band_entry	对有反冲或再次离开误差带的阶跃检查末次进入时间
+5	207–211	freq_shape	测截止和通阻带宽以及增益、相位裕度	C	交互测量面板右键→测量；分析→环路与 S 参数	typed_panels.cutoffs_and_bandwidth_of_peak_and_notch;rf_panels.original_projections_polar_readouts_and_saved_grid	带通带阻和复数环路分别用原版数值对照
+5	211–216	level_stats	度量峰谷、均值、RMS、离散度与良率	P	交互测量面板右键→测量；Tcl 脚本工作台执行图形测量	typed_panels.graphical_statistics_edges_and_decibel_axes;tcl_measurements.yield_reuses_parametric_run_and_count_modes	数值可查询，部分统计量和统计阈值只在脚本接口开放
+5	216–218	rf_metrics	从复平面或功率扫描量取阻尼、品质、截点、压缩及 SFDR	P	分析→Smith 圆图与极坐标；交互测量面板→测量→参考	advanced_graph.reference_power_edges_and_sweeps;rf_panels.original_projections_polar_readouts_and_saved_grid	已有原版数字对照，极坐标的原版初始化锚点和全部功率单位组合未等价
+5	218–225,229–232	eye_aperture	测眼高眼宽、开口、孔径与用户形状掩模	P	分析→眼图触发与测量；分析→眼图、直方图与 X-Y 图→模板与 DDR 采样	tcl_eye.native_panel_and_voltage_margin_cursors;eye_mask.all_uis_checked_even_when_preview_skips_violation	支持基础开口及任意多边形命中，原版各孔径模型、六边形与统计眼测量未完整验证
+5	223–224,231–243	memory_eye	按源同步时钟检查 DDR 建立保持，并执行去额定、tVAC 和回摆验证	P	分析→眼图、直方图与 X-Y 图→模板与 DDR 采样	eye_mask.ddr_setup_and_hold_for_shifted_clock	有二进制源同步 setup/hold，缺少去额定表、tVAC、回摆核验及从结果生成 ACE 报告
+5	225–227,244–254	ddr_mask_specs	执行 DDR4/DDR5/GDDR5 规范文件的专用眼图裕量检查	M	未发现 DDR 规范执行器；可检查眼图触发与测量及 DDR 采样窗口	eye_mask.py,tcl_eye.py	用户可加载普通多边形，未提供按代次解释规范、计算 TdIVW/VdIVW 或 LPDDR4 对齐的流程
+5	227–231	multilevel_eye	分析 PAM4 多电平眼与统计眼	P	分析→PAM4 眼图与误码统计／StatEye 概率矩阵	multilevel_eye.hspice_receiver_errors_and_three_openings;multilevel_eye.density_measurement_against_native_two_channels;multilevel_eye.gui_main_menu_curves_and_matrix_selection	已验证三眼开口与密度、实测 Gray BER、HSPICE 模型 BER 切片和默认零阈值的 DDR4 VIHL_AC。低概率外推、原版非零阈值与其余 DDR4 子型尚未覆盖
+5	254–259	rf_circle	从双端口数据画噪声、稳定、功率、VSWR 圆并复用配置	P	分析→环路与 S 参数；方程与宏	formula_rf.native_circle_coordinates_and_touchstone_noise;harmonic_families.network_families_against_native_checked_single_circle_geometry	各圆坐标可核对，缺少直接把完整交互设置导出为方程
+5	259–260	hspice_measure	加载并重放 HSPICE 测量卡，比较及导出结果	P	分析→HSPICE 测量指令	hspice_measure.native_oracle;hspice_measure.differential_comparison_ac_scaling_and_failure	有本机可执行卡集，未覆盖 HSPICE 完整测量语法
+5	260–262	pareto	按输入参数贡献排序并用 Pareto 图诊断输出	C	分析→眼图、直方图与 X-Y 图→Pareto／Q-Q	statistical_tools.regression_and_normalization	用固定输入表检查标准化回归、贡献排序及导出
+6	264–270	equation_edit	创建、编辑、命名、删除并运行多条方程	C	分析→方程与宏，选择信号后插入到编辑区	desktop_workflows.tcl_signal_parameters_and_text_equation	命名派生轨道并在下一行引用，删除或修改定义再运行
+6	268,272	measure_to_eq	把测量卡引入方程编辑并作为方程继续组合	P	分析→HSPICE 测量指令；方程与宏	hspice_measure.native_oracle;equation_builder.py	两种引擎都能计算，缺少将测量卡转换为可编辑方程的完整交互流程
+6	268–272	function_author	组合内置函数、新建用户函数并管理快捷函数	P	分析→方程与宏→定义函数；Tcl 脚本工作台	session_history.reference_cross_file_and_user_functions;equation_library.py	支持参数化函数和嵌套，缺少完整的函数收藏夹和参数提示导航
+6	269–275	target_sources	将多个文件的轨道与指定目标文件关联求值	P	分析→方程与宏，使用文件索引；Tcl 脚本工作台	session_history.reference_cross_file_and_user_functions;desktop_workflows.tcl_signal_parameters_and_text_equation	支持跨文件索引，缺少原版目标文件重映射和可视索引重排
+6	272,275–276	eq_review	查看子表达式、限值失败、结果表和图上注释	P	分析→方程与宏、视图→数据表	desktop_workflows.formula_eye_object_roundtrip;equation_builder.py	波形可绘制、标量有读数，缺少导向式子表达式检查、限值失败表和点回溯
+6	276–278	equation_reuse	保存、恢复和跨扫描运行公式宏	P	分析→方程与宏→保存宏／打开宏；Tcl 脚本工作台	batch_tcl.original_swept_hspice_equations;equation_builder.py	文本宏与原版扫描计算都有验证，缺少从 DDR 专用测量自动生成 ACE 脚本
+8	523–526	design_load	导入、重载及移除设计或 VCS 三步流结构	P	文件→打开网表与探针；Tcl 脚本工作台	tcl_design.native_object_and_local_connectivity_queries;netlist_probe.no_recursive_include_and_no_implicit_leaf_match	支持 SPICE 层级与依赖，缺少 VCS 三步设计导入和完整生命周期管理
+8	526,549–553	reduce_rc	简化提取网络并复查其拓扑、等效电阻和负载	P	网表与探针→RC 网络分析／所选网的 R/C 支路	design_rc.rc_hspice_oracle;design_rc.thresholds_strict_and_alias_short_circuit	可作局部筛除、短路归并和电阻求解，未提供整设计重写的 RC reduction
+8	526–533	design_browse	浏览设计层级、节点、器件与来源，按范围定位	P	网表与探针→子电路实例层级／作用域中的网／查看源文件	netlist_probe.hierarchy_ports_devices_and_wave_aliases;tcl_design.hierarchy_port_mapping_and_passive_path	有层级搜索、交叉定位，缺少全功能文件浏览和全套过滤显示设置
+8	533–536	design_reports	按作用域提取参数、器件尺寸及寄生报告	C	网表与探针→网表工具→设计参数报告／MOS W/L 报告	tcl_design.mos_width_length_reports_resolved_geometry;design_reports.py	从实例参数计算 W/L，定位源行，保存可见报告
+8	536	flatten	导出带层级网和控制源映射的扁平网表	P	网表与探针→网表工具→导出扁平 SPICE	tcl_design.flat_spice_passes_ports_through_and_preserves_parameters_and_control_source;tcl_design.missing_include_and_unsupported_device_reported_before_default_export	支持已实现的 SPICE 子集，遇未解析依赖或未支持器件会提示
+8	536–539	extract_stim	从设计提取测量和 PWL 激励，转换输入刺激	P	分析→HSPICE 测量指令／PWL 激励编辑器；文件→导出 SPICE PWL	extended_text_io.literal_voltage_and_current_pwl;batch_tcl.native_multibit_pwl_export	可读写独立测量卡与刺激，未核实从任意层级设计提取二者
+8	539–541	branch_current	在一个节点查看支路电流的瞬时值或平均值	C	网表与探针→节点电流	current_debug.saved_and_voltage_derived_currents	比较保存的支路电流与根据电阻两端电压重建的电流
+8	541–544	source_trace	由源行、端口和波形双向定位及遍历连接	P	网表与探针→查看源文件／定位网表节点／将本网波形加入主图	netlist_probe.selection_exchange_and_ui_routes;netlist_probe.explicit_waveform_binding_routes_in_both_directions;tcl_design.hierarchy_port_mapping_and_passive_path	可从源行、层级端口和信号定位并沿无源网络追踪；原版方向追踪及源文件书签未完整复现
+8	545–555	connect_draw	交互浏览连线图，按层级展开并标注、筛选网络	P	网表与探针→RC 网络分析和层级端口／无源路径	design_rc.sparse_solver_chain;tcl_design.hierarchy_port_mapping_and_passive_path	有无源网络图和追踪，缺少所有器件的连接图、可移动标签、逐层显示和并联器件交互合并
+8	555–563	lint	选择规则检查网表，查看违规并导出	P	文件→打开 SPICE 诊断报告；网表与探针→SPICE 规则检查	spice_lint.local_rules_reference_actual_hierarchy;spice_lint.read_native_log_variants	可运行本地规则及读原版报告，缺少原版全部 ERC、工艺参数及启动选项
+8	564–568	cross_probe	把已载入的波形绑定到设计和外部原理图	P	网表与探针→网表工具→绑定所选波形与网／Virtuoso 交叉探测；Tcl sx_bind_waveform	netlist_probe.explicit_waveform_binding_routes_in_both_directions;tcl_design.bind_design_to_waveform_file_and_handle;virtuoso_probe_smoke.il	支持不同名信号和网的双向定位；原版已在实际 Virtuoso 原理图验证选网交换，整图标注和批量绑定仍不完整
+8	568	cosim	配置模拟／数字协同仿真并检查两侧绑定报告	P	文件→数字波形转 SPICE 激励…／打开波形；网表与探针→绑定所选波形与网	mixed_bridge.vcs_to_hspice_rc;mixed_bridge.file_menu_exports_signal_as_spice_source;mixed_bridge.xcelium_spectre_live_ams_result_import;FORMAT_VALIDATION.md	真实 VCS VCD 经 PWL 交接驱动 HSPICE 并重开结果。原厂 Xcelium/Spectre 实时结果以单轴标量 PSF 二进制直接导入，并与厂商 psf ASCII 转换对照。缺少原厂实时启动器和两侧绑定报告
+9	569–571	pwl_edit	创建、导入、编辑和导出分段线性激励	C	分析→PWL 激励编辑器	pwl_editor.py;extended_text_io.literal_voltage_and_current_pwl;workflow_inventory.menu_routes	由源波形取点，插入、拖动或删除点，然后输出刺激
+9	571–577,583–589	adc_sample	把总线或模拟码流采样为指定 ADC 记录	C	分析→自动测量与波形计算→ADC，配置时钟或采样间隔	adc.clock_latched_bus_sampling_and_unknown;adc_report.uniform_pwl_latch_and_half_open_duration	对相干和一般采样条件检查记录截取、未知码和采样刻度
+9	575–590	adc_metrics	计算 ADC 静态非线性和动态频谱指标	C	分析→自动测量与波形计算→ADC，计算及查看报告	adc.endpoint_normalization_and_missing_code;adc.spectral_harmonic_folding_and_noise;adc_report.sine_fit_residual_and_nyquist_power	核对逐码 DNL/INL、缺失码、基波和折叠谐波
+9	579–590	adc_reuse	重用 ADC 设置、相干采样规划与批处理并导出结果	P	ADC 页→相干采样规划／保存设置／结果图；脚本工作台	adc.record_slicing_and_coherent_plan;adc_report.settings_display_and_export_via_gui_and_ace	有设置、图、数据和脚本，未复现独立 CSO 原版测试台生成流程
+9	591–592	circuitcheck	读取电路规范违规报告并定位源信号、导出记录	P	文件→打开 CircuitCheck 结果	circuit_check.soa_records_keep_rule_scope_window_peaks_and_times;circuit_check.py	已验证 SOA 类型，其他 CircuitCheck 消息家族尚未验证
+9	592–612	channel_bench	搭建和保存通道激励、Tx/PCB/Rx 级与终端	P	分析→通道仿真分析	channel_sim.dc_divider_setup_and_pattern;channel_sim.loaded_rc_against_hspice	有单端 RC、PRBS 和终端；缺少原版缓冲器、差分、复杂封装及多端口模型
+9	612–615	channel_wiring	在连接图中交互布线和检查通道各级端口	P	分析→通道仿真分析→端口连接图	channel_wiring.incomplete_and_cyclic_paths_leave_valid_connections_intact;channel_wiring.graph_click_drag_apply_changes_solved_and_saved_circuit	鼠标拖动或点击端口可重新布置单端串行通道。检查掉线和环路，应用后瞬态求解、网表和双端口角点使用新连接。任意分支或多接收端拓扑尚未覆盖
+9	615–630	channel_sim	给通道指定模型文件、激励、分析、变量与额外指令	P	分析→通道仿真分析→运行／导出网表	channel_sim.loaded_rc_against_hspice;channel_sim.py	能对单端 RC 运行阶跃和码型，原版多分析、VEC、include、探针和表达式设置缺失
+9	630–632	channel_corner	从通道设计条件生成角和多维扫描运行计划	C	分析→通道仿真分析→双端口角点作业→生成参数组合、运行全部角点	channel_jobs.cartesian_csa_corners_are_numerical_networks;channel_jobs.csa_entry_background_jobs_inspection_and_touchstone_export	从 CSA 各级 R/C 和端口阻抗生成网表参数，组合扫描，保存运行集并查看每个角点的复数 S 结果；范围为线性双端口
+9	632–636	sparam_jobs	建立 S 参数仿真配置、运行集并执行和检查	C	分析→环路与 S 参数→双端口作业，或从通道仿真启动	channel_jobs.native_hspice_rlc_line_and_hierarchical_corner;channel_jobs.native_sputil_and_unequal_reference_file_exchange;channel_jobs.project_replay_error_isolation_and_no_partial_cancel_results	层级 RLC、E/G、无损 T 线以及 SPUTIL 双端口参考阻抗命令。运行集可重开，数值分别对照 HSPICE .LIN 及原厂 sputil；未覆盖整个 SPUTIL 命令语言或 IBIS-AMI
+9	637–638	jobs	运行、监视、停止和恢复外部通道仿真任务	P	双端口作业→求解器选择原厂本机程序或原厂 SSH 程序；作业结果→停止、重新运行选中角点	channel_jobs.cancel_reaps_own_external_process;channel_jobs.project_replay_error_isolation_and_no_partial_cancel_results;verify_channel_vendor.py	实测 参考环境 HSPICE 与 SPUTIL，显示逐角点任务状态，可停止和重新运行；未实现跨应用重启重新接管仍在运行的远程任务
+9	639–642	ade_results	导入 ADE 结果，按运行条件浏览并导出	P	文件→打开波形，选择 ADE 清单；分析→ADE 结果汇总与寿命角点…	ade_import.nested_manifest_reopens_the_catalogued_operations_and_conditions;ade_results.example_menu_and_csv_export;FORMAT_VALIDATION.md	真实 OCEAN/Spectre 角点汇总、选择基准、限值检查和 CSV 已验证；缺少 ADE 后处理上下文回写
+9	642–644	mc_results	按角和 Monte Carlo 条件聚合、统计并查异常	P	分析→多维扫描图／眼图、直方图与 X-Y 图→Pareto／Q-Q	simulation_formats.hspice_2013_monte_carlo_and_variation_metadata;statistical_tools.sweep_parameter_and_missing_channel	有扫描统计和外层切片，缺少专门的角及 MC 结果总览与联动
+9	644–645	aging	按退化时间和失效器件浏览老化仿真结果	P	分析→ADE 结果汇总与寿命角点；文件→电阻寿命角点示例	ade_results.hspice_aging_fixture_and_baseline;ade_results.example_menu_and_csv_export	真实 HSPICE 年龄角点可对基准计算输出漂移、标出超限并导出。缺少按失效器件与晶体管退化模型下钻。
+10	649–658	keymap	自定义常用操作和脚本快捷键，载入及保存键文件	P	视图→自定义快捷键／显示与操作设置	interface_options.original_preference_and_bindings	已验证部分原版动作和键文件语义，未绑定所有原版菜单与工具栏功能
+10	658–671	profile	持久化全局、读入、视图和面板偏好	P	视图→显示与操作设置；打开／保存偏好文件	interface_options.original_preference_and_bindings;interface_options.py	原版格式中部分设置实时生效，读入器与面板等选项未全覆盖
+10	671–678	appearance	设置命名、坐标、配色与通用默认阈值	P	视图→显示与操作设置／模拟信号纵轴／交互测量面板	interface_options.original_preference_and_bindings;amplitude_axis.marker_transform_on_manual_log_track	能改字号、名称对齐、网格和单轨坐标，缺少全部配色规则与统一阈值配置
+10	678–679	cds_prefs	为外部 CDS 会话持久化关联和探测参数	P	网表与探针→Virtuoso 交叉探测；查看支持的偏好项	netlist_probe.selection_exchange_and_ui_routes;interface_options.py	可配置共享目录和库／cell，原版 CDS link 偏好文件及全部设置不兼容

@@ -1,0 +1,12 @@
+BANDS peak bandpass -y 8 -offset -4 0 <Bandpass: bandpass:2 Topline-4: 4>
+BANDS peak stopband -y 1 -offset 3 0 <Stopband: >
+BANDS peak bandpass -y 4 -offset 0 0 <Bandpass: bandpass:2 Topline+0: 4>
+BANDS peak stopband -y 4 -offset 0 0 <Stopband: >
+BANDS peak lowpass -y 4 0 <Lowpass: flow:5 Topline+0: 4>
+BANDS peak highpass -y 4 0 <Highpass: fhigh:3 Topline+0: 4>
+BANDS notch bandpass -y 8 -offset -4 0 <Bandpass: >
+BANDS notch stopband -y 1 -offset 3 0 <Stopband: stopband:1.5 Topline+3: 4>
+BANDS notch bandpass -y 4 -offset 0 0 <Bandpass: >
+BANDS notch stopband -y 4 -offset 0 0 <Stopband: stopband:1.5 Topline+0: 4>
+BANDS notch lowpass -y 4 0 <Lowpass: flow:3.25 Topline+0: 4>
+BANDS notch highpass -y 4 0 <Highpass: fhigh:4.75 Topline+0: 4>

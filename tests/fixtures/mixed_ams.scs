@@ -1,0 +1,4 @@
+// Preserve the Verilog-AMS electrical node in the transient results.
+simulator lang=spectre
+saveOptions options save=all
+tran tran stop=8n maxstep=20p

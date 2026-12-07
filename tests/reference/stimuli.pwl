@@ -1,0 +1,8 @@
+#format stimulus     5n
+Idc I PWL DC=   1m 0    1m
+Vclk V PULSE DC=NA 0    1    1n  100p  100p  800p    2n
+Vdata V PWL DC=NA
++0 0
++   1n 0
++   2n    1
++   3n  500m

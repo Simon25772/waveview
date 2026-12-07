@@ -1,0 +1,29 @@
+GRAPH diff -x1 1n -x2 2n Diff: P1:1n,1 P2:2n,3 delta:1n,2 S:2G
+GRAPH diff -x1 2n -x2 3n Diff: P1:2n,3 P2:3n,3 delta:1n,0 S:0.0
+GRAPH diff -x1 2n -x2 1n Diff: P1:2n,3 P2:1n,1 delta:-1n,-2 S:2G
+GRAPH cpk -y1 1.2 -y2 2.5 CPK: Upper:2.5 Lower:1.2 CPK:181m
+GRAPH cpk -y1 20 -y2 80 -ytype percentage CPK: Upper:2.6 Lower:1.4 CPK:175m
+GRAPH yield -y1 1 -y2 2 Yield: Upper:2 Lower:1 Yield:529m
+GRAPH yield -y1 2 -y2 3 Yield: Upper:3 Lower:2 Yield:471m
+GRAPH dpu -y1 0 -y2 4 DPU: Upper:4 Lower:0 DPU:52.3m
+GRAPH overshoot -y1 2.4 -y2 1.2 Overshoot: 0.6
+GRAPH undershoot -y1 2.4 -y2 1.2 Undershoot: 0.2
+GRAPH overshoot -y1 2.4 -y2 1.2 -result percentage Overshoot: 50%
+GRAPH undershoot -y1 2.4 -y2 1.2 -result percentage Undershoot: 16.7%
+GRAPH duty -x 6n -y 2.5 DutyCycle: 37.5%
+GRAPH lowpass -y 2 Lowpass: flow:3.5n Topline+0: 2
+GRAPH highpass -y 2 Highpass: fhigh:13.5n Topline+0: 2
+GRAPH diff-reference Diff: P1:1n,1 P2:3n,1.5 delta:2n,0.5 S:250M
+GRAPH settle -y 1 SettleTime: ST:4.56n
+GRAPH settle -y 1 -band .25 -bandtype absolute SettleTime: ST:2.83n
+GRAPH settle -y 1 -band .25 -bandtype settlelevel SettleTime: ST:5.75n
+GRAPH x-log10 log {1e-09 1.7e-08}
+GRAPH x-db10 dB10 {-90 -77.6955}
+GRAPH x-db20 dB20 {-180 -155.391}
+GRAPH x-dbm10 dBm10 {-60 -47.6955}
+GRAPH x-linear linear {1e-09 1.7e-08}
+GRAPH y-log10 log {1 3}
+GRAPH y-db10 dB10 {0 4.77121}
+GRAPH y-db20 dB20 {0 9.54243}
+GRAPH y-dbm10 dBm10 {30 34.7712}
+GRAPH y-linear linear {1 3}

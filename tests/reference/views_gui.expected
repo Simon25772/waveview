@@ -1,0 +1,38 @@
+VIEW preload 1 1
+VIEW gui 1
+VIEW initial 1
+VIEW names {waveview 1} {waveview 2} Bench
+VIEW active 1
+VIEW blank NULL
+VIEW panels 1 1 NULL 1 1 linear
+VIEW pick 1 1
+VIEW title Input
+VIEW trace v(in) v(in) 1 NULL 1 1
+VIEW full {0 3e-09} {0 3} 0.75
+VIEW zoom {1e-09 2e-09} {-1 4} 0 3e-09
+VIEW initialcolor 0:255:0
+VIEW style {#FF:7D:0} 0 2 2
+VIEW alias source source v(in) {[source] ramp.raw}
+VIEW wavealias drive
+VIEW reset v(in) ramp.raw
+VIEW cursor 
+VIEW min Min: Min:0
+VIEW iter-min 1 NULL
+VIEW max Max: Max:3
+VIEW iter-max 1 NULL
+VIEW average Average: Average:1.5
+VIEW iter-average 1 NULL
+VIEW mean Mean: Mean:1.5
+VIEW iter-mean 1 NULL
+VIEW stddev STD: Stddev:1.29
+VIEW iter-stddev 1 NULL
+VIEW rms RMS: RMS:1.73
+VIEW iter-rms 1 NULL
+VIEW peak2peak P2P: P2P:3
+VIEW iter-peak2peak 1 NULL
+VIEW xatmin XMin: X:0 YMIN:0
+VIEW iter-xatmin 1 NULL
+VIEW xatmax XMax: X:3n YMAX:3
+VIEW iter-xatmax 1 NULL
+VIEW removed 1 NULL
+VIEW last NULL

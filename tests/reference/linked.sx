@@ -1,0 +1,14 @@
+wdf 0 "clock.raw" load=used 
+wdf 1 "clock_copy.raw" load=used 
+scalar list
+waveview_begin 1  stack  offset=0 synced=1 name_b=81 mntr_b=151 name_width=66 mcur=1.14543325526932e-08 vc=cur-pnl "name=Clock" 
+  panel_begin linear pidx=0 spath=name+file synced=1 xlabel="time(sec)" ylabel="V" 
+    line src=wdf lidx=0 fidx=0 "delim=." sigtype=1 "name=v(clk)" attr=0:0:1:0 autoset=true disp=show 
+  panel_end
+waveview_end
+waveview_begin 2  stack  offset=0 synced=1 name_b=81 mntr_b=151 name_width=66 mcur=1.14543325526932e-08 vc=cur-pnl "name=Bias" 
+  panel_begin linear pidx=0 spath=name+file synced=1 xlabel="time(sec)" ylabel="V" 
+    line src=wdf lidx=0 fidx=1 "delim=." sigtype=1 "name=v(bias)" attr=0:0:1:0 autoset=true disp=show 
+  panel_end
+waveview_end
+browserOpened

@@ -1,0 +1,12 @@
+package CX;
+use strict;
+use warnings;
+my $files=sx_open_sim_file_read('ramp.raw');
+my $file=$files->[0];
+our $first=sx_first_wave($file);
+my $second=sx_next_wave($first);
+print "sources ",sx_get_wave_fullname($first)," ",sx_get_wave_fullname($second),"\n";
+print "peak ",0+sx_equation("ymax(_first)"),"\n";
+print "sample ",0+sx_get_real_at_x($first,1.5e-9),"\n";
+my @values=sx_wave_to_list($first,'-out','y');
+print "points ",join(",",@values),"\n";

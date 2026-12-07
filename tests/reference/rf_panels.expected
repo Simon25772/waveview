@@ -1,0 +1,14 @@
+RF projection-mag 0.125 8
+RF projection-db -18.0618 18.0618
+RF projection-db10 -9.0309 9.0309
+RF projection-phase -180 180
+RF projection-real -1.41421 6.12836
+RF projection-imag -5.1423 0.160697
+RF phase_m PhaseM: PhaseMargin:20
+RF gain_m GainM: GainMargin:6.02
+RF polar polar {0 0} {0 1}
+RF nyfreq NYFreq: Frequency:64
+RF quality QFactor: Quality Factor:2.88
+RF dampratio DRatio: Damping Ratio:174m
+RF naturalfreq NaturalF: Natural Freq:125m
+RF smith smith {0 0} {0 1}

@@ -1,0 +1,40 @@
+CHECK xmin(v(in)) 0
+CHECK xmax(v(in)) 3e-09
+CHECK avgdev(v(in)) 1.33333
+CHECK stddev(v(in)) 1.29099
+CHECK variance(v(in)) 1.66667
+CHECK median_val(v(in)) 1.5
+CHECK globalmin(v(in)) 0
+CHECK globalmax(v(in)) 3
+CHECK globalmean(v(in)) 1.5
+CHECK x_at_ymax(v(in)) 3e-09
+CHECK x_at_ymin(v(in)) 0
+CHECK p2p(v(in)) 3
+CHECK average(v(in)) {0 0} {1e-09 0.5} {2e-09 1} {3e-09 1.5}
+CHECK integral(v(in)) {0 0} {1e-09 5e-10} {2e-09 2e-09} {3e-09 4.5e-09}
+CHECK derivative(v(in)) {0 1e+09} {1e-09 1e+09} {2e-09 1e+09} {3e-09 1e+09}
+CHECK xval(v(in)) {0 0} {1e-09 1e-09} {2e-09 2e-09} {3e-09 3e-09}
+CHECK flip(v(in)) {-3e-09 3} {-2e-09 2} {-1e-09 1} {0 0}
+CHECK sgn(v(in)) {0 0} {1e-09 1} {2e-09 1} {3e-09 1}
+CHECK phase(v(in)) {0 0} {1e-09 0} {2e-09 0} {3e-09 0}
+CHECK mag(v(in)) {0 0} {1e-09 1} {2e-09 2} {3e-09 3}
+CHECK real(v(in)) {0 0} {1e-09 1} {2e-09 2} {3e-09 3}
+CHECK imag(v(in)) {0 0} {1e-09 0} {2e-09 0} {3e-09 0}
+CHECK conjugate(v(in)) {0 0} {1e-09 1} {2e-09 2} {3e-09 3}
+CHECK yvalue(v(in),1.25n) 1.25
+CHECK db10(100) 20
+CHECK db20(10) 20
+CHECK dbm(10) 40
+CHECK round(-2.5) -2
+CHECK int(-2.7) -2
+CHECK pwr(2,4) 16
+CHECK sgn(0) 0
+CHECK mag(complex(3,4)) 5
+CHECK phase(complex(0,1)) 90
+CHECK real(complex(3,4)) 3
+CHECK imag(complex(3,4)) 4
+CHECK mean(v(in),1n,3n) 2
+CHECK xscale(v(in),2) {0 0} {2e-09 1} {4e-09 2} {6e-09 3}
+CHECK xshift(v(in),1n) {1e-09 0} {2e-09 1} {3e-09 2} {4e-09 3}
+CHECK sample(v(in),0,0.5n,5) {0 0} {5e-10 0.5} {1e-09 1} {1.5e-09 1.5} {2e-09 2}
+CHECK clip(v(in),1n,2n) {1e-09 1} {2e-09 2}

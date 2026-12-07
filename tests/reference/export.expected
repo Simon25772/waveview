@@ -1,0 +1,9 @@
+CHECK columns TIME/v(in)/v(out)
+CHECK sample 0 0 0
+CHECK sample 1e-09 1 0.25
+CHECK sample 2e-09 2 0.5
+CHECK sample 3e-09 3 0.75
+CHECK columns TIME/v(in)/v(out)
+CHECK sample 5e-10 0.5 0.125
+CHECK sample 1.5e-09 1.5 0.375
+CHECK sample 2.5e-09 2.5 0.625

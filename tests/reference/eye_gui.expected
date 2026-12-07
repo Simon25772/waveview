@@ -1,0 +1,19 @@
+CHECK panel eyediag 1 0
+CHECK opening wh 9.5e-10
+CHECK opening wl 9.5e-10
+CHECK opening mh 0.45
+CHECK opening ml 0.45
+CHECK opening oh 0.4
+CHECK opening ol 0.4
+CHECK opening fuss 3e-11
+CHECK opening xval_center 1.115e-09
+CHECK opening height_center 1
+CHECK opening oheight_center 1
+CHECK cursor .4 mh 0.6
+CHECK cursor .4 ml 0.4
+CHECK cursor .4 oh 0.6
+CHECK cursor .4 ol 0.4
+CHECK cursor .7 mh 0.3
+CHECK cursor .7 ml 0.7
+CHECK cursor .7 oh 0.3
+CHECK cursor .7 ol 0.7

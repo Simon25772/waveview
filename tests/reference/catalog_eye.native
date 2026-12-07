@@ -1,0 +1,22 @@
+CREATE create_eye(v(d),0,'user',2n,1n,phase=-.5n) 1
+RES measure_eyesize(.5,0,0,'CenterX') <1E-09>
+RES measure_eyesize(.5,0,0,'WH') <2E-09>
+RES measure_aperture(.5,0,0,'Jitter_RMS') <>
+RES eye_mask(.3,.2,.1,center=1) <0>
+RES eye_mask(.99,.99,.1,center=1) <0>
+RES measure_eyeopen('rectangle',1,.5,'width') <0>
+CREATE create_eye(v(d),0,'user',2n,1n) 1
+RES measure_eyesize(.5,0,0,'CenterX') <1E-09>
+RES measure_eyesize(.5,0,0,'WH') <2E-09>
+RES measure_aperture(.5,0,0,'Jitter_RMS') <>
+RES eye_mask(.3,.2,.1,center=1) <0>
+RES eye_mask(.99,.99,.1,center=1) <0>
+RES measure_eyeopen('rectangle',1,.5,'width') <0>
+CREATE create_eye(v(d)) 1
+RES measure_eyesize(.5,0,0,'CenterX') <5.27809027777779E-10>
+RES measure_eyesize(.5,0,0,'WH') <1.96666666666666E-10>
+RES measure_aperture(.5,0,0,'Jitter_RMS') <4.26034124743331E-10>
+RES eye_mask(.3,.2,.1,center=1) <0>
+RES eye_mask(.99,.99,.1,center=1) <0>
+RES measure_eyeopen('rectangle',1,.5,'width') <3.75333333333332E-10>
+TEXT 

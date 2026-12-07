@@ -1,0 +1,102 @@
+name: Build and publish Waveform Studio
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Create the public release after all package checks pass
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Build the portable Windows package
+        run: python windows/package.py --output dist/Waveform-Studio-0.5.0-windows-x64.zip
+      - name: Verify the distributed ZIP on Windows
+        run: python windows/smoke.py dist/Waveform-Studio-0.5.0-windows-x64.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-windows-x64
+          path: dist/Waveform-Studio-0.5.0-windows-x64.zip
+          if-no-files-found: error
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Build and verify the relocatable macOS app
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          python scripts/build_macos.py --arch "$ARCH" --output dist
+          mkdir "$RUNNER_TEMP/extracted"
+          ditto -x -k "dist/Waveform-Studio-0.5.0-macOS-$ARCH.zip" "$RUNNER_TEMP/extracted"
+          bundle="$RUNNER_TEMP/extracted/Waveform Studio.app"
+          codesign --verify --strict "$bundle"
+          "$bundle/Contents/MacOS/launch" -ace_no_gui tests/reference/ramp.tcl -ace_cmd_arg "$PWD/tests/reference/ramp.raw" > "$RUNNER_TEMP/ramp.txt"
+          diff -u tests/reference/ramp.expected "$RUNNER_TEMP/ramp.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-macOS-${{ matrix.arch }}
+          path: dist/*.zip
+          if-no-files-found: error
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build and verify the Linux package
+        run: |
+          bash scripts/build_linux.sh 0.5.0 dist
+          tar -xzf dist/*.tar.gz -C "$RUNNER_TEMP"
+          app="$RUNNER_TEMP/WaveformStudio-0.5.0-linux-x86_64/waveview"
+          "$app" -ace_no_gui tests/reference/ramp.tcl -ace_cmd_arg "$PWD/tests/reference/ramp.raw" > "$RUNNER_TEMP/ramp.txt"
+          diff -u tests/reference/ramp.expected "$RUNNER_TEMP/ramp.txt"
+          { cat tests/reference/views.tcl; echo sx_exit; } > "$RUNNER_TEMP/graph.tcl"
+          xvfb-run -a "$app" -ace_gui "$RUNNER_TEMP/graph.tcl" -ace_cmd_arg "$PWD/tests/reference/ramp.raw" > "$RUNNER_TEMP/graph.txt"
+          diff -u tests/reference/views_gui.expected "$RUNNER_TEMP/graph.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-linux-x86_64
+          path: dist/*.tar.gz
+          if-no-files-found: error
+  publish:
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    needs: [windows, macos, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: package-*
+          path: release
+          merge-multiple: true
+      - name: Publish the tested archives and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd release
+          packages=(Waveform-Studio-0.5.0-macOS-arm64.zip Waveform-Studio-0.5.0-macOS-x86_64.zip Waveform-Studio-0.5.0-windows-x64.zip WaveformStudio-0.5.0-linux-x86_64.tar.gz)
+          sha256sum "${packages[@]}" > SHA256SUMS.txt
+          gh release create v0.5.0 "${packages[@]}" SHA256SUMS.txt --target "$GITHUB_SHA" --title "Waveform Studio 0.5.0" --notes-file ../RELEASE.md

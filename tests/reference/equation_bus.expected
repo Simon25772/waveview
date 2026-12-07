@@ -1,0 +1,10 @@
+W	d2a(create_bus(word,'top/a','top/b'),0,3)	0,1,1e-09,3,2e-09,2,3e-09,0
+W	d2a(create_bus(word,'top/b','top/a'),0,3)	0,2,1e-09,3,2e-09,1,3e-09,0
+W	d2a(create_bus(word,'top.a','top.b','top.a'),0,7)	0,2,1e-09,7,2e-09,5,3e-09,0
+W	d2a(create_bus(word,'top/lane[2:0]','top/b'),0,15)	0,11,1e-09,3,2e-09,4,3e-09,0
+W	d2a(create_bus(word,'top/a','top/lane[2:0]'),0,15)	0,5,1e-09,9,2e-09,10,3e-09,0
+W	d2a(create_bus(word,'top/lane[2:0]','top/lane[2:0]'),0,63)	0,45,1e-09,9,2e-09,18,3e-09,0
+W	d2a(create_bus(word,'top/lane[2:0]','top/b'),0,15,0,1n)	0,11,1e-09,3,2e-09,4,3e-09,0
+W	handle_inputs	0,13,1e-09,9,2e-09,2,3e-09,0
+W	scalar_inputs	0,1,1e-09,3,2e-09,2,3e-09,0
+W	dac_four_state	0,5,1e-09,1,2e-09,2,3e-09,0

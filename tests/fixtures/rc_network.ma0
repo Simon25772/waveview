@@ -1,0 +1,6 @@
+$DATA1 SOURCE='PrimeSim HSPICE' VERSION='S-2021.09-SP1 linux64' PARAM_COUNT=0
+.TITLE '* waveform studio authored passive networks for native hspice comparisons'
+ capac_i          mixed_r          mixed_i          temper          
+ alter#          
+ -2.827433388e-04 -6.929576185e-04 -3.611996189e-04   25.0000000000 
+1               

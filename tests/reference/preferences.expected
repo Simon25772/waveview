@@ -1,0 +1,9 @@
+CHECK initial grid_brightness/normal
+CHECK initial signame_align/left
+CHECK initial gui_font/small
+CHECK restored grid_brightness/low
+CHECK alignment signame_align/right
+CHECK binding SCOPE:Waveform/CTRL-U/DOWN:menuUndoZoom
+CHECK binding SCOPE:Waveform/KEY-R/DOWN:menuRedoZoom
+CHECK binding SCOPE:Waveform/KEY-F9/DOWN:menuJumpCursorForward
+CHECK assigned SCOPE:Waveform/KEY-T/DOWN:menuUndoZoom

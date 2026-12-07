@@ -1,0 +1,207 @@
+name	status	entry	evidence	scope
+abs	native	abs(...)	tests/reference/equations.tcl	Real waveform and scalar domains. magnitude for complex inputs separately exercised by mag/complex.
+acos	native	acos(...)	tests/reference/elementary.tcl	Finite real scalar and full sampled-wave values. representative arguments only.
+acosh	native	acosh(...)	tests/reference/elementary.tcl	Finite real scalar and full sampled-wave values. representative arguments only.
+asin	native	asin(...)	tests/reference/elementary.tcl	Finite real scalar and full sampled-wave values. representative arguments only.
+asinh	native	asinh(...)	tests/reference/elementary.tcl	Finite real scalar and full sampled-wave values. representative arguments only.
+atan	native	atan(...)	tests/reference/elementary.tcl	Finite real scalar and full sampled-wave values. representative arguments only.
+atanh	native	atanh(...)	tests/reference/elementary.tcl	Finite real scalar and full sampled-wave values. representative arguments only.
+complex	native	complex(...)	tests/reference/spectral.tcl; tests/reference/calculator.tcl	Sampled phasors or PSD scaling on documented test inputs and supported windows.
+concat	native	concat(...)	tests/reference/curves.tcl	Nonuniform real time series. tested arguments and aligned output ordinates in original capture.
+conjugate	native	conjugate(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+cos	native	cos(...)	tests/reference/elementary.tcl	Finite real scalar and full sampled-wave values. representative arguments only.
+cosh	native	cosh(...)	tests/reference/elementary.tcl	Finite real scalar and full sampled-wave values. representative arguments only.
+db10	native	db10(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+db20	native	db20(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+dbm	native	dbm(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+exp	native	exp(...)	tests/reference/elementary.tcl	Finite real scalar and full sampled-wave values. representative arguments only.
+floor	native	floor(...)	tests/reference/elementary.tcl	Finite real scalar and full sampled-wave values. representative arguments only.
+imag	native	imag(...)	tests/reference/noise.tcl; tests/reference/calculator.tcl	Two-port Touchstone noise table with explicit reference impedance, sampled frequencies.
+int	native	int(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+ln	native	ln(...)	tests/reference/elementary.tcl	Finite real scalar and full sampled-wave values. representative arguments only.
+log10	native	log10(...)	tests/reference/elementary.tcl	Finite real scalar and full sampled-wave values. representative arguments only.
+mag	native	mag(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+max	native	max(...)	tests/reference/elementary.tcl	Pointwise two-argument maximum. globalmax/ymax are independent reductions.
+min	native	min(...)	tests/reference/elementary.tcl	Pointwise two-argument minimum. globalmin/ymin are independent reductions.
+phase	native	phase(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+pwr	native	pwr(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+real	native	real(...)	tests/reference/noise.tcl; tests/reference/calculator.tcl	Two-port Touchstone noise table with explicit reference impedance, sampled frequencies.
+round	native	round(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+sgn	native	sgn(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+sin	native	sin(...)	tests/reference/equations.tcl	Time-domain values and scalar reductions on NGspice data.
+sinh	native	sinh(...)	tests/reference/elementary.tcl	Finite real scalar and full sampled-wave values. representative arguments only.
+sqrt	native	sqrt(...)	tests/reference/elementary.tcl	Finite real scalar and full sampled-wave values. representative arguments only.
+tan	native	tan(...)	tests/reference/elementary.tcl	Finite real scalar and full sampled-wave values. representative arguments only.
+tanh	native	tanh(...)	tests/reference/elementary.tcl	Finite real scalar and full sampled-wave values. representative arguments only.
+avgdev	native	avgdev(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+avgfreq	native	avgfreq(...)	tests/reference/dsp.tcl	Threshold, edge, frequency, histogram or FFT examples recorded in physical units. see positional arguments in fixture.
+bw	native	bw(...)	tests/reference/dsp.tcl	Threshold, edge, frequency, histogram or FFT examples recorded in physical units. see positional arguments in fixture.
+bw3db	native	bw3db(...)	tests/reference/dsp.tcl	Threshold, edge, frequency, histogram or FFT examples recorded in physical units. see positional arguments in fixture.
+correlation	native	correlation(...)	tests/reference/curves.tcl	Nonuniform real time series. tested arguments and aligned output ordinates in original capture.
+cross	partial	cross(...)	tests/reference/elementary.tcl	Positive crossing ordinals and start-time match native. multiple-result, direction and percent options not implemented.
+dBCP	native	dBCP(...)	tests/reference/power_equations.tcl	Real and complex samples, valid frequency bands/anchors and input/output selection where applicable.
+dcgain	native	dcgain(...)	tests/reference/transfer.tcl	Direct native DC transfer, trace comparison or parameter-table statistics on authored fixture.
+dcgamos	native	dcgamos(...)	tests/reference/transfer.tcl	Direct native DC transfer, trace comparison or parameter-table statistics on authored fixture.
+dcswing	native	dcswing(...)	tests/reference/transfer.tcl	Direct native DC transfer, trace comparison or parameter-table statistics on authored fixture.
+delay	partial	delay(...)	tests/reference/step_metrics.tcl	Window, triggers, edge indexes and multiple outputs match. only zero crossing-tolerance is supported.
+direct_ipn	missing	direct_ipn(...)	Waveform Studio.app/Contents/Resources/formula_math.py	No implemented direct PAC/HBAC sideband sweep calculation. ipn/ipnhVRI are distinct.
+dutycycle	native	dutycycle(...)	tests/reference/dsp.tcl	Threshold, edge, frequency, histogram or FFT examples recorded in physical units. see positional arguments in fixture.
+enb	partial	enb(...)	tests/reference/adc_harmonics.tcl; tests/reference/converters.tcl	Coherent-tone rectangular-window and band-limited cases match native. Noncoherent/windowed measurement not supported.
+eye_mask	partial	eye_mask(...)	tests/reference/catalog_eye.tcl; tests/reference/catalog_eye.native; tests/test_desktop_workflows.py::test_formula_eye_object_roundtrip	Segment-intersection engine detects a large mask failure. The small-mask verdict differs for the explicit-UI case.
+falltime	native	falltime(...)	tests/reference/dsp.tcl	Threshold, edge, frequency, histogram or FFT examples recorded in physical units. see positional arguments in fixture.
+falltrig	native	falltrig(...)	tests/reference/dsp.tcl	Threshold, edge, frequency, histogram or FFT examples recorded in physical units. see positional arguments in fixture.
+gain1_f	native	gain1_f(...)	tests/reference/dsp.tcl	Threshold, edge, frequency, histogram or FFT examples recorded in physical units. see positional arguments in fixture.
+gain_m	native	gain_m(...)	tests/reference/power_equations.tcl	First real-axis phase crossing on complex loop response. no crossing raises a local error.
+gbp	native	gbp(...)	tests/reference/dsp.tcl	Threshold, edge, frequency, histogram or FFT examples recorded in physical units. see positional arguments in fixture.
+get_harmonic_freq	native	get_harmonic_freq(...)	tests/reference/harmonic_eq.tcl; tests/reference/power_equations.tcl	Single-tone HSPICE HB amplitude and power sweeps. harmonic-indexed data and complex projections.
+globalmax	native	globalmax(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+globalmean	native	globalmean(...)	tests/reference/calculator.tcl	Arithmetic average over acquired samples. distinguished from time-weighted mean.
+globalmin	native	globalmin(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+imProd	native	imProd(...)	tests/reference/harmonic_eq.tcl	Single-tone HSPICE HB amplitude and power sweeps. harmonic-indexed data and complex projections.
+integ	native	integ(...)	tests/reference/equations.tcl	Scalar integral. The similarly named integral returns a waveform.
+ipn	native	ipn(...)	tests/reference/power_equations.tcl	Real and complex samples, valid frequency bands/anchors and input/output selection where applicable.
+ipnhVRI	native	ipnhVRI(...)	tests/reference/harmonic_eq.tcl	Single-tone HSPICE HB amplitude and power sweeps. harmonic-indexed data and complex projections.
+mean	native	mean(...)	tests/reference/calculator.tcl; tests/reference/equations.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+measure_aperture	partial	measure_aperture(...)	tests/reference/catalog_eye.tcl; tests/reference/catalog_eye.native; tests/test_desktop_workflows.py::test_formula_eye_object_roundtrip	Returned jitter/RMS and native returnability differ on explicit-UI data. local standard deviation verified separately.
+measure_eyeopen	partial	measure_eyeopen(...)	tests/reference/catalog_eye.tcl; tests/reference/catalog_eye.native; tests/test_desktop_workflows.py::test_formula_eye_object_roundtrip	Rectangle width differs on the actual equation object, despite independently validated local geometry.
+measure_eyesize	partial	measure_eyesize(...)	tests/reference/catalog_eye.tcl; tests/reference/catalog_eye.native; tests/test_desktop_workflows.py::test_formula_eye_object_roundtrip	Native explicit-UI CenterX = 1 ns, local = 1.115 ns for phase=-0.5 ns. independently checked geometry.
+median_val	native	median_val(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+overshoot	native	overshoot(...)	tests/reference/step_metrics.tcl	Real step/clock data, explicit windows, directions and selected single or multi-event outputs.
+p2p	native	p2p(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+paramvalue	missing	paramvalue(...)	Waveform Studio.app/Contents/Resources/formula_math.py	No qualified sweep-variable lookup implemented. Existing parametric, trace and swapsweep use dataset sweep parameters.
+phase_m	native	phase_m(...)	tests/reference/power_equations.tcl	First magnitude-unity crossing on complex loop response. no crossing raises a local error.
+risetime	native	risetime(...)	tests/reference/dsp.tcl	Threshold, edge, frequency, histogram or FFT examples recorded in physical units. see positional arguments in fixture.
+risetrig	native	risetrig(...)	tests/reference/dsp.tcl	Threshold, edge, frequency, histogram or FFT examples recorded in physical units. see positional arguments in fixture.
+rmsval	native	rmsval(...)	tests/reference/equations.tcl	Continuous piecewise-linear interval RMS.
+root	partial	root(...)	tests/reference/elementary.tcl	Positive crossing ordinals match native. The native zero-index root waveform is unavailable.
+settling_t	native	settling_t(...)	tests/reference/step_metrics.tcl	Real step/clock data, explicit windows, directions and selected single or multi-event outputs.
+sfdr	partial	sfdr(...)	tests/reference/adc_harmonics.tcl; tests/reference/converters.tcl	Coherent-tone rectangular-window and band-limited cases match native. Noncoherent/windowed measurement not supported.
+slewrate	native	slewrate(...)	tests/reference/dsp.tcl	Threshold, edge, frequency, histogram or FFT examples recorded in physical units. see positional arguments in fixture.
+slope	native	slope(...)	tests/reference/curves.tcl	Nonuniform real time series. tested arguments and aligned output ordinates in original capture.
+sndr	partial	sndr(...)	tests/reference/adc_harmonics.tcl; tests/reference/converters.tcl	Coherent-tone rectangular-window and band-limited cases match native. Noncoherent/windowed measurement not supported.
+snr	partial	snr(...)	tests/reference/adc_harmonics.tcl; tests/reference/converters.tcl	Coherent-tone rectangular-window and band-limited cases match native. Noncoherent/windowed measurement not supported.
+snr_f	native	snr_f(...)	tests/reference/power_equations.tcl	Real and complex samples, valid frequency bands/anchors and input/output selection where applicable.
+stddev	native	stddev(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+thd	partial	thd(...)	tests/reference/adc_harmonics.tcl; tests/reference/converters.tcl	Coherent-tone rectangular-window and band-limited cases match native. Noncoherent/windowed measurement not supported.
+variance	native	variance(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+x_at_ymax	native	x_at_ymax(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+x_at_ymin	native	x_at_ymin(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+xmax	native	xmax(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+xmin	native	xmin(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+ymax	native	ymax(...)	tests/reference/sweep_eq.tcl; tests/reference/equations.tcl	Genuine HSPICE three-run DC sweep. a selected trace or one named outer dimension.
+ymin	native	ymin(...)	tests/reference/equations.tcl	Time-domain values and scalar reductions on NGspice data.
+yvalue	native	yvalue(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+a2d	native	a2d(...)	tests/reference/converters.tcl	Sampled logic/analog conversions, unknown states, thresholds, explicit or implicit sampling.
+average	native	average(...)	tests/reference/calculator.tcl	Cumulative time-weighted trace. differs from scalar mean.
+bestfit	independent	bestfit(...)	tests/test_desktop_workflows.py::test_polynomial_and_logarithmic_fits_and_perl	Polynomial, exponential and logarithmic fits checked against analytic data. Native reported an internal error on the authored dataset.
+clip	native	clip(...)	tests/reference/curves.tcl; tests/reference/calculator.tcl	Nonuniform real time series. tested arguments and aligned output ordinates in original capture.
+cPwrContour	independent	cPwrContour(...)	tests/test_loadpull.py::test_hspice_reflections_and_power_match_independent_rlc_model; tests/reference/hb_2d.sp	25 genuine HSPICE HB loads. checked phasors against analytic RLC network and triangulated planar loci. Native rejected HB signal type.
+create_bus	partial	create_bus(...)	tests/reference/equation_bus.tcl	Full-width four-state concatenation and nested D/A match. native standalone wave-to-list truncates to widest input.
+create_eye	partial	create_eye(...)	tests/reference/catalog_eye.tcl; tests/reference/catalog_eye.native; tests/test_desktop_workflows.py::test_formula_eye_object_roundtrip	Object creation succeeds, but reconstructed phase/width and downstream metrics differ for auto and fixed UI.
+crossings	native	crossings(...)	tests/reference/dsp.tcl	Threshold, edge, frequency, histogram or FFT examples recorded in physical units. see positional arguments in fixture.
+d2a	partial	d2a(...)	tests/reference/converters.tcl; tests/reference/equation_bus.tcl	Zero glitch-filter duration and sampled conversions verified. nonzero minimum glitch width unavailable.
+dBc2V2	native	dBc2V2(...)	tests/reference/carrier_noise.tcl	Two true periodic-noise carrier magnitudes. Local derived results retain carrier metadata for inverse conversion.
+delayvst	native	delayvst(...)	tests/reference/edge_formulas.tcl	Paired edges and/or reference clock. selected directions, thresholds and timing styles.
+derivative	native	derivative(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+dft	native	dft(...)	tests/reference/spectral.tcl	Sampled phasors or PSD scaling on documented test inputs and supported windows.
+dftbb	native	dftbb(...)	tests/reference/spectral.tcl	Sampled phasors or PSD scaling on documented test inputs and supported windows.
+dnl	partial	dnl(...)	tests/reference/dac_linearity.tcl	Time-step/list/clock, LSB and fit checked. descending sampled levels are returned in ascending X order locally.
+duty_vs_t	native	duty_vs_t(...)	tests/reference/dsp.tcl	Threshold, edge, frequency, histogram or FFT examples recorded in physical units. see positional arguments in fixture.
+fallvst	native	fallvst(...)	tests/reference/dsp.tcl	Threshold, edge, frequency, histogram or FFT examples recorded in physical units. see positional arguments in fixture.
+fft	native	fft(...)	tests/reference/spectral.tcl; tests/reference/dsp.tcl	Sampled phasors or PSD scaling on documented test inputs and supported windows.
+flip	native	flip(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+fourEval	native	fourEval(...)	tests/reference/spectral.tcl	Sampled phasors or PSD scaling on documented test inputs and supported windows.
+func	native	func(...)	tests/reference/curves.tcl	Two signals on a common support. nonmonotonic parameter axes require the XY panel.
+fvst	native	fvst(...)	tests/reference/dsp.tcl	Threshold, edge, frequency, histogram or FFT examples recorded in physical units. see positional arguments in fixture.
+gdelay	native	gdelay(...)	tests/reference/dsp.tcl	Threshold, edge, frequency, histogram or FFT examples recorded in physical units. see positional arguments in fixture.
+histo	native	histo(...)	tests/reference/dsp.tcl	Threshold, edge, frequency, histogram or FFT examples recorded in physical units. see positional arguments in fixture.
+hold_times	native	hold_times(...)	tests/reference/edge_formulas.tcl	Paired edges and/or reference clock. selected directions, thresholds and timing styles.
+hold_times2	native	hold_times2(...)	tests/reference/edge_formulas.tcl	Paired edges and/or reference clock. selected directions, thresholds and timing styles.
+ift	native	ift(...)	tests/reference/spectral.tcl	Sampled phasors or PSD scaling on documented test inputs and supported windows.
+inl	partial	inl(...)	tests/reference/dac_linearity.tcl	Time-step/list/clock, LSB and fit checked. descending sampled levels are returned in ascending X order locally.
+integral	native	integral(...)	tests/reference/calculator.tcl	Running time integral. The similarly named integ returns scalar area.
+ipnhVRICurves	native	ipnhVRICurves(...)	tests/reference/harmonic_eq.tcl	Single-tone HSPICE HB amplitude and power sweeps. harmonic-indexed data and complex projections.
+join	native	join(...)	tests/reference/curves.tcl	Nonuniform real time series. tested arguments and aligned output ordinates in original capture.
+jvst_freq	native	jvst_freq(...)	tests/reference/edge_formulas.tcl	Paired edges and/or reference clock. selected directions, thresholds and timing styles.
+jvst_ideal	native	jvst_ideal(...)	tests/reference/edge_formulas.tcl	Paired edges and/or reference clock. selected directions, thresholds and timing styles.
+jvst_llse	native	jvst_llse(...)	tests/reference/edge_formulas.tcl	Paired edges and/or reference clock. selected directions, thresholds and timing styles.
+jvst_refsig	native	jvst_refsig(...)	tests/reference/edge_formulas.tcl	Paired edges and/or reference clock. selected directions, thresholds and timing styles.
+loadpull	independent	loadpull(...)	tests/test_loadpull.py::test_scalar_contours_affine_field_and_csv	Scalar grid on explicit rectangular/polar Gamma coordinates. affine field geometry checked. Native rejected the supplied HB spectral data.
+median	native	median(...)	tests/reference/curves.tcl	Nonuniform real time series. tested arguments and aligned output ordinates in original capture.
+parametric	native	parametric(...)	tests/reference/sweep_eq.tcl	Genuine HSPICE three-run DC sweep. a selected trace or one named outer dimension.
+pareto_r	native	pareto_r(...)	tests/reference/transfer.tcl	Direct native DC transfer, trace comparison or parameter-table statistics on authored fixture.
+pareto_r2	native	pareto_r2(...)	tests/reference/transfer.tcl	Direct native DC transfer, trace comparison or parameter-table statistics on authored fixture.
+pareto_s	native	pareto_s(...)	tests/reference/transfer.tcl	Direct native DC transfer, trace comparison or parameter-table statistics on authored fixture.
+pavg	native	pavg(...)	tests/reference/curves.tcl	Nonuniform real time series. tested arguments and aligned output ordinates in original capture.
+peak	native	peak(...)	tests/reference/curves.tcl	Nonuniform real time series. tested arguments and aligned output ordinates in original capture.
+phasenoise	missing	phasenoise(...)	Waveform Studio.app/Contents/Resources/formula_math.py	No time-domain waveform-to-SSB phase-noise measurement. Imported carrier/noise conversion is a separate function.
+prms	native	prms(...)	tests/reference/curves.tcl	Nonuniform real time series. tested arguments and aligned output ordinates in original capture.
+psd	native	psd(...)	tests/reference/spectral.tcl	Sampled phasors or PSD scaling on documented test inputs and supported windows.
+psdbb	native	psdbb(...)	tests/reference/spectral.tcl	Sampled phasors or PSD scaling on documented test inputs and supported windows.
+pstddev	native	pstddev(...)	tests/reference/curves.tcl	Nonuniform real time series. tested arguments and aligned output ordinates in original capture.
+pwc	native	pwc(...)	tests/reference/curves.tcl	Nonuniform real time series. tested arguments and aligned output ordinates in original capture.
+reflectionContour	independent	reflectionContour(...)	tests/test_loadpull.py::test_hspice_reflections_and_power_match_independent_rlc_model; tests/reference/hb_2d.sp	25 genuine HSPICE HB loads. checked phasors against analytic RLC network and triangulated planar loci. Native rejected HB signal type.
+repeat	native	repeat(...)	tests/reference/curves.tcl	Nonuniform real time series. tested arguments and aligned output ordinates in original capture.
+risevst	native	risevst(...)	tests/reference/dsp.tcl	Threshold, edge, frequency, histogram or FFT examples recorded in physical units. see positional arguments in fixture.
+sample	native	sample(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+setup_times	native	setup_times(...)	tests/reference/edge_formulas.tcl	Paired edges and/or reference clock. selected directions, thresholds and timing styles.
+setup_times2	native	setup_times2(...)	tests/reference/edge_formulas.tcl	Paired edges and/or reference clock. selected directions, thresholds and timing styles.
+signalAtFreq	native	signalAtFreq(...)	tests/reference/harmonic_eq.tcl; tests/reference/power_equations.tcl	Single-tone HSPICE HB amplitude and power sweeps. harmonic-indexed data and complex projections.
+signalcompare	native	signalcompare(...)	tests/reference/transfer.tcl	Direct native DC transfer, trace comparison or parameter-table statistics on authored fixture.
+slewratevst	native	slewratevst(...)	tests/reference/edge_formulas.tcl	Paired edges and/or reference clock. selected directions, thresholds and timing styles.
+smooth	native	smooth(...)	tests/reference/curves.tcl	Nonuniform real time series. tested arguments and aligned output ordinates in original capture.
+spectralPower	native	spectralPower(...)	tests/reference/spectral.tcl	Sampled phasors or PSD scaling on documented test inputs and supported windows.
+sPowerDiffVI	native	sPowerDiffVI(...)	tests/reference/spectral.tcl	Sampled phasors or PSD scaling on documented test inputs and supported windows.
+sPowerDiffVR	native	sPowerDiffVR(...)	tests/reference/spectral.tcl	Sampled phasors or PSD scaling on documented test inputs and supported windows.
+swapsweep	native	swapsweep(...)	tests/reference/sweep_eq.tcl	Genuine HSPICE three-run DC sweep. a selected trace or one named outer dimension.
+sweepavg	native	sweepavg(...)	tests/reference/sweep_eq.tcl	Genuine HSPICE three-run DC sweep. a selected trace or one named outer dimension.
+sweepmax	native	sweepmax(...)	tests/reference/sweep_eq.tcl	Genuine HSPICE three-run DC sweep. a selected trace or one named outer dimension.
+sweepmin	native	sweepmin(...)	tests/reference/sweep_eq.tcl	Genuine HSPICE three-run DC sweep. a selected trace or one named outer dimension.
+tangent	native	tangent(...)	tests/reference/curves.tcl	Nonuniform real time series. tested arguments and aligned output ordinates in original capture.
+text2wave	independent	text2wave(...)	tests/test_desktop_workflows.py::test_tcl_signal_parameters_and_text_equation; tests/reference/catalog_eye.tcl	Explicit column indexes/skip/labels/units, exact text-table coordinates checked. Original rejected the path argument on the same file.
+trace	native	trace(...)	tests/reference/sweep_eq.tcl	Genuine HSPICE three-run DC sweep. a selected trace or one named outer dimension.
+v2todBc	native	v2todBc(...)	tests/reference/carrier_noise.tcl	Two true periodic-noise carrier magnitudes. Local derived results retain carrier metadata for inverse conversion.
+x_at_y	native	x_at_y(...)	tests/reference/curves.tcl	Nonuniform real time series. tested arguments and aligned output ordinates in original capture.
+xscale	native	xscale(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+xshift	native	xshift(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+xval	native	xval(...)	tests/reference/calculator.tcl	Scalar or sampled input and documented common arguments exercised in the cited script.
+yvsi	native	yvsi(...)	tests/reference/sweep_eq.tcl	Genuine HSPICE three-run DC sweep. a selected trace or one named outer dimension.
+apgc	native	apgc(...)	tests/reference/circles.tcl	Six selected complex coordinates and path length at each of two frequencies.
+b1f	native	rf('b1f', ...)	tests/reference/rf.tcl	Complex two-port data, documented source/load impedances or standard per-port case.
+dBCPhVRI	partial	dBCPhVRI(...)	tests/reference/harmonic_eq.tcl	Power-style input/output and gain-style input match. Gain-style output reference is unavailable.
+dBCPVRICurves	native	dBCPVRICurves(...)	tests/reference/harmonic_eq.tcl	Single-tone HSPICE HB amplitude and power sweeps. harmonic-indexed data and complex projections.
+ga	native	rf('ga', ...)	tests/reference/rf.tcl	Complex two-port data, documented source/load impedances or standard per-port case.
+gac_freq	independent	rf('gac_freq', ...)	tests/test_harmonic_families.py::test_network_families_against_native_checked_single_circle_geometry	Swept complex circular loci and traversal verified against native-checked individual circle geometry. Native multi-circle call gave 1e31 on this S2P.
+gac_gain	independent	rf('gac_gain', ...)	tests/test_harmonic_families.py::test_network_families_against_native_checked_single_circle_geometry	Swept complex circular loci and traversal verified against native-checked individual circle geometry. Native multi-circle call gave 1e31 on this S2P.
+gmax	native	rf('gmax', ...)	tests/reference/rf.tcl	Complex two-port data, documented source/load impedances or standard per-port case.
+gmin	native	rf('gmin', ...)	tests/reference/rf_families.tcl	Native complex method differs from the physical optimum-Gamma locus. direct native values checked.
+gmsg	native	rf('gmsg', ...)	tests/reference/rf.tcl	Complex two-port data, documented source/load impedances or standard per-port case.
+gp	native	rf('gp', ...)	tests/reference/rf.tcl	Complex two-port data, documented source/load impedances or standard per-port case.
+gpc_freq	independent	rf('gpc_freq', ...)	tests/test_harmonic_families.py::test_network_families_against_native_checked_single_circle_geometry	Swept complex circular loci and traversal verified against native-checked individual circle geometry. Native multi-circle call gave 1e31 on this S2P.
+gpc_gain	independent	rf('gpc_gain', ...)	tests/test_harmonic_families.py::test_network_families_against_native_checked_single_circle_geometry	Swept complex circular loci and traversal verified against native-checked individual circle geometry. Native multi-circle call gave 1e31 on this S2P.
+gt	native	rf('gt', ...)	tests/reference/rf.tcl	Complex two-port data, documented source/load impedances or standard per-port case.
+gumx	native	rf('gumx', ...)	tests/reference/rf.tcl	Complex two-port data, documented source/load impedances or standard per-port case.
+hp	partial	rf('hp', ...)	tests/reference/rf.tcl	All four complex matrix entries on two-port data have direct native captures. Higher port counts are outside the current implementation.
+kf	native	rf('kf', ...)	tests/reference/rf.tcl	Complex two-port data, documented source/load impedances or standard per-port case.
+lsb	independent	rf('lsb', ...)	tests/test_harmonic_families.py::test_network_families_against_native_checked_single_circle_geometry	Swept complex circular loci and traversal verified against native-checked individual circle geometry. Native multi-circle call gave 1e31 on this S2P.
+mu1	native	rf('mu1', ...)	tests/reference/rf.tcl	Complex two-port data, documented source/load impedances or standard per-port case.
+mu2	native	rf('mu2', ...)	tests/reference/rf.tcl	Complex two-port data, documented source/load impedances or standard per-port case.
+nc_freq	native	rf('nc_freq', ...)	tests/reference/rf_families.tcl	Noise-circle family over frequency. reproduces native handling of the first optimum-reflection point.
+nc_gain	native	rf('nc_gain', ...)	tests/reference/rf_families.tcl	Noise-circle family over noise figure, fixed frequency. native path count and representative coordinates.
+nf	native	rf('nf', ...)	tests/reference/noise.tcl	Two-port Touchstone noise table with explicit reference impedance, sampled frequencies.
+nfmin	native	rf('nfmin', ...)	tests/reference/noise.tcl	Two-port Touchstone noise table with explicit reference impedance, sampled frequencies.
+noisec	native	rf('noisec', ...)	tests/reference/noise.tcl	Two-port Touchstone noise table with explicit reference impedance, sampled frequencies.
+opgc	native	opgc(...)	tests/reference/circles.tcl	Six selected complex coordinates and path length at each of two frequencies.
+rn	missing	rf('rn', ...)	Waveform Studio.app/Contents/Resources/formula_rf.py	Lowercase rf('rn') has no separate working entry. Native also provided no numeric result. rf('Rn') is supported.
+Rn	native	rf('Rn', ...)	tests/reference/noise.tcl	Case-sensitive noise method. Actual working spelling is rf('Rn'). lowercase rn is separately listed in the source.
+sp	partial	rf('sp', ...)	tests/reference/rf.tcl	All four complex matrix entries on two-port data have direct native captures. Higher port counts are outside the current implementation.
+spm	missing	rf('spm', ...)	Waveform Studio.app/Contents/Resources/formula_rf.py	Mixed-mode S parameters require differential/common port pairing. ordinary two-port sp is distinct.
+ssb	independent	rf('ssb', ...)	tests/test_harmonic_families.py::test_network_families_against_native_checked_single_circle_geometry	Swept complex circular loci and traversal verified against native-checked individual circle geometry. Native multi-circle call gave 1e31 on this S2P.
+stabc_in	native	stabc_in(...)	tests/reference/circles.tcl	Six selected complex coordinates and path length at each of two frequencies.
+stabc_out	native	stabc_out(...)	tests/reference/circles.tcl	Six selected complex coordinates and path length at each of two frequencies.
+vswr	native	rf('vswr', ...)	tests/reference/rf.tcl	Complex two-port data, documented source/load impedances or standard per-port case.
+vswrc_in	native	vswrc_in(...)	tests/reference/circles.tcl	Six selected complex coordinates and path length at each of two frequencies.
+vswrc_out	native	vswrc_out(...)	tests/reference/circles.tcl	Six selected complex coordinates and path length at each of two frequencies.
+yp	partial	rf('yp', ...)	tests/reference/rf.tcl	All four complex matrix entries on two-port data have direct native captures. Higher port counts are outside the current implementation.
+zm	native	rf('zm', ...)	tests/reference/rf.tcl	Complex two-port data, documented source/load impedances or standard per-port case.
+zp	partial	rf('zp', ...)	tests/reference/rf.tcl	All four complex matrix entries on two-port data have direct native captures. Higher port counts are outside the current implementation.

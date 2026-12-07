@@ -1,0 +1,22 @@
+Title: Waveform Studio reference
+Plotname: Transient Analysis
+Flags: real
+No. Variables: 3
+No. Points: 4
+Variables:
+0 time time
+1 v(in) voltage
+2 v(out) voltage
+Values:
+0 0
+ 0
+ 0
+1 1e-9
+ 1
+ 0.25
+2 2e-9
+ 2
+ 0.5
+3 3e-9
+ 3
+ 0.75

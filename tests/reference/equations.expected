@@ -1,0 +1,21 @@
+CHECK v(in)+v(out) 0,1.25,2.5,3.75
+CHECK dv 0,0.75,1.5,2.25
+CHECK abs(v(in)) 0,1,2,3
+CHECK sin(v(in)) 0,0.841471,0.909297,0.14112
+CHECK v(in)>1.1 0,0,1,1
+CHECK twice 0,1.5,3,4.5
+CHECK by_handle 0,0.5,1,1.5
+CHECK 2+3*4 14
+CHECK integ(v(in)) 4.5e-09
+CHECK mean(v(in)) 1.5
+CHECK peak2peak(v(in)) 3
+CHECK rmsval(v(in)) 1.73205
+CHECK ymin(v(in)) 0
+CHECK ymax(v(in)) 3
+CHECK log(100) 4.60517
+CHECK CROSS 0.5 LEFT 5e-10
+CHECK CROSS 1.5 LEFT 1.5e-09
+CHECK CROSS 4 LEFT 0
+CHECK CROSS 0.5 RIGHT 5e-10
+CHECK CROSS 1.5 RIGHT 1.5e-09
+CHECK CROSS 4 RIGHT 0

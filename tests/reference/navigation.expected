@@ -1,0 +1,17 @@
+NAV initial NULL
+NAV first 1
+NAV second 1
+NAV setter 1
+NAV select 1
+NAV target 1
+NAV deselect 
+NAV target-after-deselect 1
+NAV range-set 
+NAV x-range 4e-09 9e-09
+NAV independent 1e-09 1.7e-08
+NAV mode-row 
+NAV mode-column 
+NAV mode-tile 
+NAV mode-stack 
+NAV mode-rowcolumn 
+NAV empty NULL

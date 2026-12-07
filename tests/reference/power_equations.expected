@@ -1,0 +1,60 @@
+V	real dBCP(v(p),1,1)	9.37923609122573
+V	real dBCP(v(p),1,1,input)	1.31197318427345
+V	real dBCP(v(p),2,1,output)	9.77445218388351
+V	real dBCP(v(p),1,1.5,input)	1.98559390063508
+V	real dBCP(v(p),1,3.3,input)	4.42045395951438
+V	real dBCP(v(p),-1,3,input)	2.23939457033362
+V	real dBCP(v(p),0,3.3,input)	3.30648431788312
+V	real ipn(v(p),v(h),3,4)	16.1291454619683
+V	real ipn(v(p),v(h),2,4,input)	7.73333333333332
+V	real ipn(v(p),v(h),0,3,input)	0.825688073394497
+V	real get_harmonic_freq(v(n),0)	0
+V	real get_harmonic_freq(v(n),5)	5
+V	real get_harmonic_freq(v(n),2.9)	2
+V	real snr_f(v(n),2,3,0,9)	13.8846411678816
+V	real snr_f(v(n),2,2,4,9)	12.7083521030723
+V	real snr_f(v(n),2,3,4,9)	14.0437411867745
+V	real snr_f(v(n),2.5,4.5,5.1,8.1)	18.5387196432176
+V	real snr_f(v(n),0,1,2,3)	-28.3250891270624
+V	real snr_f(v(n),2,3,3,7)	14.2088920674301
+V	real snr_f(v(n),1,3,5,5)	23.2786956875663
+W	real real(signalAtFreq(v(n)))	0,0.1,1,0.2,2,5,3,3,4,1,5,0.4,6,0.2,7,0.3,8,0.1,9,0.2
+W	real real(signalAtFreq(v(n),2.5))	2,5
+W	real real(signalAtFreq(v(n),2.6))	3,3
+W	real real(signalAtFreq(v(n),99))	9,0.2
+V	complex dBCP(v(p),1,1)	9.37923609122573
+V	complex dBCP(v(p),1,1,input)	1.31197318427345
+V	complex dBCP(v(p),2,1,output)	9.77445218388351
+V	complex dBCP(v(p),1,1.5,input)	1.98559390063508
+V	complex dBCP(v(p),1,3.3,input)	4.42045395951438
+V	complex dBCP(v(p),-1,3,input)	2.23939457033362
+V	complex dBCP(v(p),0,3.3,input)	3.30648431788312
+V	complex ipn(v(p),v(h),3,4)	16.1291454619683
+V	complex ipn(v(p),v(h),2,4,input)	7.73333333333332
+V	complex ipn(v(p),v(h),0,3,input)	0.825688073394497
+V	complex get_harmonic_freq(v(n),0)	0
+V	complex get_harmonic_freq(v(n),5)	5
+V	complex get_harmonic_freq(v(n),2.9)	2
+V	complex snr_f(v(n),2,3,0,9)	13.8846411678816
+V	complex snr_f(v(n),2,2,4,9)	12.7083521030723
+V	complex snr_f(v(n),2,3,4,9)	14.0437411867745
+V	complex snr_f(v(n),2.5,4.5,5.1,8.1)	18.5387196432176
+V	complex snr_f(v(n),0,1,2,3)	-28.3250891270624
+V	complex snr_f(v(n),2,3,3,7)	14.2088920674301
+V	complex snr_f(v(n),1,3,5,5)	23.2786956875663
+W	complex real(signalAtFreq(v(n)))	0,0.1,1,0.2,2,5,3,3,4,1,5,0.4,6,0.2,7,0.3,8,0.1,9,0.2
+W	complex real(signalAtFreq(v(n),2.5))	2,5
+W	complex real(signalAtFreq(v(n),2.6))	3,3
+W	complex real(signalAtFreq(v(n),99))	9,0.2
+V	gain_m(v(loop))	6.02059991327963
+V	gain_m(v(loop),0)	-12.0411998265592
+V	gain_m(v(loop),1)	6.02059991327963
+V	phase_m(v(loop))	43.3333333333333
+V	phase_m(v(loop),0)	-136.666666666667
+V	phase_m(v(loop),-90)	-46.6666666666667
+V	phase_m(v(n))	180
+V	ipn(v(p),v(h),3,1.5,input)	3.77491721763537
+V	ipn(v(p),v(h),3,1.5,output)	23.907809045024
+V	ipn(v(h),v(p),3,1,input)	0.577350269189626
+W	real(signalAtFreq(v(loop),3.5))	3,0.8452365234814
+W	imag(signalAtFreq(v(loop),3.5))	3,-1.8126155740733

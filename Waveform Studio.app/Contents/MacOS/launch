@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+
+app_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
+source_file="$app_dir/Contents/Resources/waveview.py"
+for runtime in /opt/homebrew/bin/python3.15 /usr/local/bin/python3.15 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+    if [ -x "$runtime" ] && "$runtime" -c 'import tkinter' >/dev/null 2>&1; then
+        exec "$runtime" -B "$source_file" "$@"
+    fi
+done
+
+/usr/bin/osascript -e 'display alert "Waveform Studio needs Python with Tk" message "Install Homebrew python-tk, then reopen the app."'
+exit 1

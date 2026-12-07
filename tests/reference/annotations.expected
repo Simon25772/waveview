@@ -1,0 +1,11 @@
+NOTE axes time(sec) V {}
+NOTE editaxes Timing {Input V}
+NOTE labelaxes Timing {Input V}
+NOTE color 
+NOTE horizontal 
+NOTE points 
+NOTE highlight 
+NOTE unhighlight 
+NOTE save 
+NOTE remove 
+NOTE clear 

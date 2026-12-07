@@ -1,0 +1,19 @@
+$timescale 1 ns $end
+$scope module top $end
+$var wire 1 ! a $end
+$var wire 1 " b $end
+$var wire 3 # lane [2:0] $end
+$enddefinitions $end
+#0
+0!
+1"
+b101 #
+#1
+1!
+bx01 #
+#2
+0"
+b010 #
+#3
+0!
+bz00 #

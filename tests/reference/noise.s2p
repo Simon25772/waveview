@@ -1,0 +1,10 @@
+! Authored two-port with asymmetric forward and reverse transmission
+# GHz S RI R 75
+1 .2 .1 1.5 -.4 .05 .02 -.1 .15
+2 -.15 .06 1.7 -.25 .08 -.03 .12 -.04
+3 .3 -.08 1.2 .1 -.04 .01 -.18 -.02
+4 .68 .25 2.1 .15 .4 -.25 .75 .18
+! noise parameters Frequency, NFmin dB, GammaOpt magnitude/angle, rn normalized
+1 1.2 .3 30 .2
+2 1.5 .4 -60 .3
+3 2 .24 110 .5

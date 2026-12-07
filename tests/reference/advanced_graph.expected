@@ -1,0 +1,19 @@
+ADV ip2 IPn: in:2 IPn:0.1,0.2
+ADV ipn IPn: in:2 IPn:40,80
+ADV ipn IPn: in:2 IPn:12.6,25.2
+ADV ip3_sfdr SFDR: in:2 IP3:31.6,63.2
+ADV ip3_sfdr IP3: in:2 IP3:31.6,63.2 inUpperLimit:8.08 inLowerLimit:-39 SFDR:47.1
+ADV ip3_sfdr IP3: in:2 IP3:31.6,63.2 inUpperLimit:-71.6 inLowerLimit:-278 SFDR:206
+ADV p1db dBCP: in:2 dBCP:17,27
+ADV dbcp dBCP: 
+ADV full 0 40|2 11|-5 99|-5 99
+ADV axes 2 9|3 16|Current|Current
+ADV delay-rise Delay: Delay:-300p
+ADV delay-fall Delay: Delay:-500p
+ADV delay-rise Delay: Delay:300p
+ADV delay-fall Delay: Delay:500p
+ADV frequency FvsT: Y=0.5
+ADV jitter Jitter: Y=0.5
+ADV sweep-max 1000,0.84993|2000,0.61239|3000,0.46834
+ADV sweep-mean 1000,0.32006|2000,0.20577|3000,0.15062
+ADV sweep-data 1000,0.59155|2000,0.3608|3000,0.25796

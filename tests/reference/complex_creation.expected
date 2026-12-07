@@ -1,0 +1,10 @@
+CHECK type 1 1
+CHECK at0 3 4
+CHECK max 13
+CHECK xy {0 3+4i} {1 5-12i} {2 6+8i} {2 4}
+CHECK scan 0 3 4 <>
+CHECK scan 1 5 -12 <>
+CHECK scan 2 6 8 <>
+CHECK scan 2 4 0 <>
+CHECK attrs USER.z <>
+CHECK yunit V

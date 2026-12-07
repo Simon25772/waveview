@@ -1,0 +1,15 @@
+### Custom WaveView session file (version S-2021.09 build Aug 22, ) ###
+wdf 0 "ramp.raw" load=used 
+wavealias 0 "v(out)" "out"
+scalar list
+waveview_begin 1  stack  offset=0 name_b=0 mntr_b=0 name_width=66 "name=waveview 1" 
+waveview_end
+waveview_begin 2  horiz  mntr_b=66 style=1 dm=rms:445:90:1:0:5e-10:1.73205080756888e+00:2.5e-09:1.73205080756888e+00 "name=bench" showtitle=true "wvtitle=two traces" 
+  panel_begin linear pidx=0 ridx=0 cidx=0 topname=0 npos=66 name_right=221 value_width=140 vpos=81 spath=name+file ptitle="drive" xlabel="time(sec)" ylabel="V" xmin=5e-10 xmax=2.5e-09 xcur=1e-09 mcur=2e-09 vc=cur-pnl vc=max-pnl 
+    line src=wdf lidx=0 fidx=0 "delim=." sigtype=1 "name=v(in)" attr=0:0:1:0 autoset=true disp=show 
+  panel_end
+  panel_begin linear pidx=1 ridx=1 cidx=0 topname=0 npos=66 spath=name+file ptitle="response" xlabel="time(sec)" ylabel="V" 
+    line src=wdf lidx=0 fidx=0 "delim=." sigtype=1 "name=v(out)" attr=128:1:1:2 user_color=0:200:120 alias="out" disp=show 
+  panel_end
+waveview_end
+browserOpened

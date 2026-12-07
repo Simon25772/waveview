@@ -1,0 +1,58 @@
+CHECK eye 1
+MEASURE crossing 1
+CHECK 0 crossing phase 0
+CHECK 0 crossing x1 1e-10
+CHECK 0 crossing x2 1.3e-10
+CHECK 0 crossing x3 1.1e-09
+CHECK 0 crossing x4 1.13e-09
+CHECK 0 crossing cross_xall 1e-10,1e-10,1e-10,1e-10,1e-10,1e-10,1e-10,1e-10,1e-10,1e-10,1e-10,1.3e-10,1.3e-10,1.3e-10,1.3e-10,1.3e-10,1.3e-10,1.3e-10,1.1e-09,1.1e-09,1.1e-09,1.1e-09,1.1e-09,1.1e-09,1.1e-09,1.1e-09,1.1e-09,1.1e-09,1.1e-09,1.1e-09,1.13e-09,1.13e-09,1.13e-09,1.13e-09,1.13e-09,1.13e-09,1.13e-09
+MEASURE opening 1
+CHECK 0 opening phase 0
+CHECK 0 opening wh 9.7e-10
+CHECK 0 opening wl 9.7e-10
+CHECK 0 opening mh 0.5
+CHECK 0 opening ml 0.5
+CHECK 0 opening oh 0.5
+CHECK 0 opening ol 0.5
+CHECK 0 opening fuss 3e-11
+CHECK 0 opening skew1 3e-11
+CHECK 0 opening skew2 3e-11
+CHECK 0 opening xval_center 6.15e-10
+CHECK 0 opening height_center 1
+CHECK 0 opening oheight_center 1
+MEASURE aperture 1
+CHECK 0 aperture xmin 1e-10
+CHECK 0 aperture xmax 1.3e-10
+CHECK 0 aperture aper 9.7e-10
+CHECK 0 aperture jitter_p2p 3e-11
+CHECK 0 aperture jitter_rms 1.48678e-11
+CHECK 0 aperture skew 3e-11
+CHECK eye 1
+MEASURE crossing 1
+CHECK -5e-10 crossing phase -5e-10
+CHECK -5e-10 crossing x1 6e-10
+CHECK -5e-10 crossing x2 6.3e-10
+CHECK -5e-10 crossing x3 1.6e-09
+CHECK -5e-10 crossing x4 1.63e-09
+CHECK -5e-10 crossing cross_xall 6e-10,6e-10,6e-10,6e-10,6e-10,6e-10,6e-10,6e-10,6e-10,6e-10,6e-10,6.3e-10,6.3e-10,6.3e-10,6.3e-10,6.3e-10,6.3e-10,6.3e-10,1.6e-09,1.6e-09,1.6e-09,1.6e-09,1.6e-09,1.6e-09,1.6e-09,1.6e-09,1.6e-09,1.6e-09,1.6e-09,1.6e-09,1.63e-09,1.63e-09,1.63e-09,1.63e-09,1.63e-09,1.63e-09,1.63e-09
+MEASURE opening 1
+CHECK -5e-10 opening phase -5e-10
+CHECK -5e-10 opening wh 9.7e-10
+CHECK -5e-10 opening wl 9.7e-10
+CHECK -5e-10 opening mh 0.5
+CHECK -5e-10 opening ml 0.5
+CHECK -5e-10 opening oh 0.5
+CHECK -5e-10 opening ol 0.5
+CHECK -5e-10 opening fuss 3e-11
+CHECK -5e-10 opening skew1 3e-11
+CHECK -5e-10 opening skew2 3e-11
+CHECK -5e-10 opening xval_center 1.115e-09
+CHECK -5e-10 opening height_center 1
+CHECK -5e-10 opening oheight_center 1
+MEASURE aperture 1
+CHECK -5e-10 aperture xmin 1e-10
+CHECK -5e-10 aperture xmax 1.3e-10
+CHECK -5e-10 aperture aper 9.7e-10
+CHECK -5e-10 aperture jitter_p2p 3e-11
+CHECK -5e-10 aperture jitter_rms 1.48678e-11
+CHECK -5e-10 aperture skew 3e-11

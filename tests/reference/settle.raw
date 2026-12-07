@@ -1,0 +1,29 @@
+Title: damped step
+Plotname: Transient Analysis
+Flags: real
+No. Variables: 2
+No. Points: 10
+Variables:
+0 time time
+1 out voltage
+Values:
+0 0e-9
+0
+1 1e-9
+2
+2 2e-9
+1.5
+3 3e-9
+1.2
+4 4e-9
+1.1
+5 5e-9
+1.01
+6 6e-9
+1.0
+7 7e-9
+1.0
+8 8e-9
+1.0
+9 9e-9
+1.0

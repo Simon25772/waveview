@@ -1,0 +1,5 @@
+* Two-port renormalization of the authored RLC and line fixture
+NPORT 2
+TSTONEFILE channel_sparam.s2p
+ZREF_OUT 75
+TSTONE_OUT channel_75.s2p

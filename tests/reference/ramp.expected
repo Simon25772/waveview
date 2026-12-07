@@ -1,0 +1,27 @@
+CHECK file_count 1
+CHECK waveforms v(in),v(out)
+CHECK v(in) analog 1 logic 0
+CHECK v(in) xy 0 0
+CHECK v(in) xy 1e-09 1
+CHECK v(in) xy 2e-09 2
+CHECK v(in) xy 3e-09 3
+CHECK v(in) min 0
+CHECK v(in) max 3
+CHECK v(in) average 1.5
+CHECK v(in) peak2peak 3
+CHECK v(in) clipped_max 1.5
+CHECK v(in) interpolated 1.5
+CHECK v(in) slope 1e+09
+CHECK v(out) analog 1 logic 0
+CHECK v(out) xy 0 0
+CHECK v(out) xy 1e-09 0.25
+CHECK v(out) xy 2e-09 0.5
+CHECK v(out) xy 3e-09 0.75
+CHECK v(out) min 0
+CHECK v(out) max 0.75
+CHECK v(out) average 0.375
+CHECK v(out) peak2peak 0.75
+CHECK v(out) clipped_max 0.375
+CHECK v(out) interpolated 0.375
+CHECK v(out) slope 250000000
+CHECK closed NULL

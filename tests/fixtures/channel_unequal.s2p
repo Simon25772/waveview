@@ -1,0 +1,10 @@
+! NPort=2 DATA=2 NOISE=0 GROUPDELAY=0 COMPLEX_DATAFORMAT=RI
+! NumOfBlock=1 NumOfParam=0
+!
+! .MODEL Smodel S TSTONEFILE=channel_output.s2p TYPE=S
+!   -- The above .MODEL line can be used for the S element in the netlist.
+!
+!
+# Hz S RI R             25           100
+         1e+06      0.655172             0      0.689655             0      0.689655             0      -0.37931             0
+         2e+06      0.655172             0      0.689655             0      0.689655             0      -0.37931             0

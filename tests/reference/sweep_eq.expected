@@ -1,0 +1,10 @@
+CHECK params loadval 500 1000 2000
+CHECK names v(0),v(in),v(out),i(vin)
+W sweepavg(v(out)) 0/0,0.5/0.25,1/0.5,1.5/0.75,2/1
+W sweepmax(v(out)) 0/0,0.5/0.333333,1/0.666667,1.5/1,2/1.33333
+W sweepmin(v(out)) 0/0,0.5/0.166667,1/0.333333,1.5/0.5,2/0.666667
+W trace(v(out),"loadval=1000") 0/0,0.5/0.25,1/0.5,1.5/0.75,2/1
+W trace(v(out),"loadval=2k") 0/0,0.5/0.333333,1/0.666667,1.5/1,2/1.33333
+W swapsweep(v(out),'loadval',1) 500/0.333333,1000/0.5,2000/0.666667
+W parametric(ymax(v(out)),'loadval') 500/0.666667,1000/1,2000/1.33333
+W yvsi(trace(v(out),"loadval=500")) 1/0,2/0.166667,3/0.333333,4/0.5,5/0.666667

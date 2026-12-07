@@ -1,0 +1,4 @@
+XVAR param {1 1.75} {1 3} {} NULL
+XVAR reset 1e-09 1.7e-08
+XVAR external {0 0.75} {1 3}
+XVAR restored {0 0.75} {1 3} v(clk)

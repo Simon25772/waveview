@@ -1,0 +1,14 @@
+### Custom WaveView session file (version S-2021.09 build Aug 22, ) ###
+### saved at 23:26:54 on Wed Dec  2 2026 ###
+wdf 0 "ramp.raw" load=used 
+scalar list
+waveview_begin 1  stack  offset=0 name_b=0 mntr_b=0 name_width=66 "name=waveview 1" 
+waveview_end
+waveview_begin 2  horiz  mntr_b=66 style=1 "name=Notes" 
+  label 247 70 "Screen text" size=small 
+  label 339 204 "Input corner" color=2 lock=0 lock_lidx=0 xv=1.0000E-09   yv=1.0000E+00   orient=1 border=no size=large 
+  panel_begin linear pidx=0 ridx=0 cidx=0 topname=0 npos=66 name_right=151 value_width=70 vpos=81 spath=name+file xlabel="Timing" userxlabel=1 ylabel="Input V" userylabel=1 mhcur=1.7e+00 mhcurx=1.49698189134809e-09 jump_mode=to cur_lock=jump cur_lockv=1.7000E+00 "hcw=0|v(in)" cur_xval=true cur_sign=true cur_filen=true vc=cur-pnl 
+    line src=wdf lidx=0 fidx=0 "delim=." sigtype=1 "name=v(in)" attr=0:0:1:0:1 autoset=true disp=show 
+  panel_end
+waveview_end
+browserOpened

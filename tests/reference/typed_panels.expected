@@ -1,0 +1,24 @@
+PANEL x-default linear on {1e-09 1.7e-08}
+PANEL x-set log off Test
+PANEL x-get log off Test
+PANEL y-default linear on {1 3}
+PANEL y-set log off Test
+PANEL y-get log off Test
+PANEL logtype linear
+PANEL acrms ACRMS: ACRMS:1
+PANEL baseline Baseline: Baseline:1
+PANEL topline Topline: Topline:3
+PANEL amplitude Amplitue: Topline:3 Baseline:1 Amplitude:2
+PANEL yrange YRange: v(clk)   P-P:2 MIN:1 MAX:3 AVG:2 RMS:2.16
+PANEL mean3stddev Mean+3STD: Mean+3sd:5.03
+PANEL mean_3stddev Mean-3STD: Mean-3sd:-1.15
+PANEL data XY: X:2n Y:3
+PANEL slope Slope: Slope:2G
+PANEL data XY: X:1.5n Y:2
+PANEL slope Slope: Slope:-2G
+PANEL freq Frequency: F:250M T:4n
+PANEL width Width: 2n
+PANEL risefall RiseTime: 800p
+PANEL slewrate SlewRate: 2G
+PANEL histogram histogram {1 3} {0 9}
+PANEL eyediag eyediag {0 4e-09} {1 3}

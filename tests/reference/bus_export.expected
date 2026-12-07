@@ -1,0 +1,31 @@
+CHECK catalog top/a,top/b,top/lane[2:0]
+CHECK bit top/lane<2>
+CHECK point 0 3.3
+CHECK point 2e-09 3.3
+CHECK point 2.01e-09 0
+CHECK bit top/lane<1>
+CHECK point 0 0
+CHECK point 2e-09 0
+CHECK point 2.01e-09 3.3
+CHECK point 3e-09 3.3
+CHECK point 3.01e-09 0
+CHECK bit top/lane<0>
+CHECK point 0 3.3
+CHECK point 2e-09 3.3
+CHECK point 2.01e-09 0
+CHECK point 3e-09 0
+CHECK bit top/lane_2_
+CHECK point 0 3.3
+CHECK point 2e-09 3.3
+CHECK point 2.01e-09 0
+CHECK bit top/lane_1_
+CHECK point 0 0
+CHECK point 2e-09 0
+CHECK point 2.01e-09 3.3
+CHECK point 3e-09 3.3
+CHECK point 3.01e-09 0
+CHECK bit top/lane_0_
+CHECK point 0 3.3
+CHECK point 2e-09 3.3
+CHECK point 2.01e-09 0
+CHECK point 3e-09 0

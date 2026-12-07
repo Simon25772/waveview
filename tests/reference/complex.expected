@@ -1,0 +1,4 @@
+CHECK type 1 1 0 0
+CHECK complex-values 0,1+0.25i,2+0.5i,3+0.75i
+CHECK readout 1.5461646 0.375
+CHECK mag 0,1.03078,2.06155,3.09233

@@ -1,0 +1,58 @@
+原版家族	原子格式	状态	依据的测试或真实文件
+01 Synopsys FSDB	FSDB backend 二进制	backend	参考环境 真实 Verdi FSDB 经 fsdb2vcd 转换，模拟/逻辑总线输出再读回，未覆盖多文件分片或所有版本
+02 Synopsys HSPICE	tr0	local	tests/fixtures/measure_delay.tr0、current_debug.tr0；真实 参考环境 9601/2001 ASCII/二进制、2013 二进制瞬态与 Monte Carlo
+02 Synopsys HSPICE	sw0	local	tests/fixtures/sweep_divider.sw0；真实 参考环境 DC 参数扫描及版本 2013
+02 Synopsys HSPICE	ac0	local	真实 参考环境 2001/2013 AC，复数幅相/实虚部；实际 PrimeSim WSF ASCII 见条目 10
+02 Synopsys HSPICE	mt0	local	tests/fixtures/measure_delay.mt0、tests/test_simulation_formats.py；真实 参考环境 .mt0 测量、Monte Carlo 和指定参数列
+02 Synopsys HSPICE	hb0	partial	tests/reference/hb_amp.hb0、hb_dbm.hb0 真实 RF 文件；仅已验证的输出布局和单位
+02 Synopsys HSPICE	nw0	missing	参考环境 试用 POST=NW 未拿到可重开的真实 NW/XP 文件；通用 ACE 未实证
+02 Synopsys HSPICE	mc0	partial	参考环境 PrimeSim S-2021.09-SP1 实际 .mc0，归一化变化 0/-0.8014/-0.8294/-0.2677；其它编码/输出模式未验证
+02 Synopsys HSPICE	mct0	missing	HSPICE Basic Simulation and Analysis Guide 说明 2011.09 起由 .mc# 替换；参考环境 实际生成 .mc0，未取得旧版本 .mct0，未计通过
+02 Synopsys HSPICE	rlgc	partial	tests/test_simulation_formats.py；自建外部传统 RLGC 文件被 参考环境 HSPICE 接受，与内联矩阵输出同一组 Z0；未验证频变表和不同字段求解器输出
+02 Synopsys HSPICE	wzo	partial	参考环境 PrimeSim W-element PRINTZO 真实三频点；对称复阻抗下三角已验证，未验证完整混合模式及其它模型布局
+02 Synopsys HSPICE	annotate	partial	参考环境 真实 .ava.annotate 局部变差贡献；tests/test_simulation_formats.py；其它注释变体未覆盖
+02 Synopsys HSPICE	listing file	partial	参考环境 实际 .lis 的 .PRINT 和中止错误；tests/test_simulation_formats.py、test_spice_lint.py；表格和诊断子集
+03 Synopsys StarSim	wdb	missing	未取得 StarSim 样本；Vivado WDB 属不同设计，未计入
+03 Synopsys StarSim	wv	missing	未取得 StarSim 样本或可用生产工具
+03 Synopsys StarSim	xp	missing	未取得 StarSim 样本或可用生产工具
+04 Synopsys HSIM/NanoSim/CustomSim	wdb	missing	未验证各自原厂 WDB，HSIMplus 重跑未产出结果；与 Vivado WDB 不同
+05 Synopsys HSIM/NanoSim ASCII	out	partial	参考环境 真 WaveView 旧 indexed OUT，tests/test_simulation_formats.py；HSIM/NanoSim 自己的全部 OUT 变体未核实
+05 Synopsys HSIM/NanoSim ASCII	vector	partial	本地实读 参考环境 HSIMplus 随软件的 ram.vec 20 路和 ram_out.vec 8 路；tests/test_simulation_formats.py 覆盖组合十六进制、总线、相对时间和周期。逻辑表，未展开模拟边沿、掩码或参数。
+05 Synopsys HSIM/NanoSim ASCII	.mt	partial	参考环境 PrimeSim HSPICE MEASFORM=2 实际生成兼容 HSIM 的 name=value 结果，两个 ALTER 分别 0.5/0.6667；tests/test_simulation_formats.py 含 .mt.a2、.mt.all，尚无 HSIM 自身完整实例。
+06 Synopsys Saber	AI	missing	未取得有效的 Saber AI 二进制/ASCII 样本与生产工具
+06 Synopsys Saber	PL	missing	未取得有效的 Saber PL 二进制/ASCII 样本与生产工具
+07 Synopsys VCS/Magellan/DVE	VPD	backend	参考环境 实际 VCS VPD 与 vpd2vcd 对照后端；未验证外部压缩和所有版本
+08 Synopsys CustomSim	.err	partial	tests/test_extended_text_io.py 规范对应自建文字/编码行；未取得实际 CustomSim 产物
+08 Synopsys CustomSim	.errz	missing	未取得实际压缩或二进制样本，文字回退未计通过
+08 Synopsys CustomSim	.errt	partial	tests/test_extended_text_io.py、test_tcl_results.py 规范对应自建时序报告；原版 ACE headless 在样例上因 GUI 初始化而崩溃
+09 Synopsys Galaxy Custom Compiler SAE	resultsMap.xml	missing	无可核对的 XML 样本/公开规范；不把任意 XML 认作支持
+09 Synopsys Galaxy Custom Compiler SAE	results.xml	missing	无可核对的 XML 样本/公开规范
+10 Cadence Spectre	PSF ASCII	partial	实际 参考环境 Spectre 瞬态、DC、AC 和 OP；支持单轴和部分结构化属性，主流嵌套通过 runObjFile
+10 Cadence Spectre	PSF binary	partial	真实 参考环境 经典 PSF simple/windowed；Xcelium/Spectre 原版 768 的单轴 singleton 双精度组与 psf ASCII 转换对照（test_mixed_bridge）；PSFXL 经 OCEAN 后端实际测试单轴实数瞬态，另有 tests/test_simulation_formats.py 报错覆盖
+10 Cadence Spectre	WSF ASCII	partial	参考环境 PrimeSim CDS=2 真实 WSF 2.00 tr0/sw0/ac0；tests/test_simulation_formats.py；单轴实数数据，实际 AC 文件只含标量
+10 Cadence Spectre	WSF binary	missing	参考环境 PrimeSim CDS=1/2 均实际写出 WSF ASCII，未取得二进制文件
+10 Cadence Spectre	runObjFile	partial	tests/test_ade_import.py；真实 参考环境 OCEAN manifest 配上原厂 Spectre PSF，3 条 rr 扫参和原厂 WaveView 一致；Maestro History/其它索引未覆盖
+11 Cadence PSpice / Allegro	PSpice DAT binary	missing	兼容 PSpice 文本或 CSDF 不等同专有二进制 DAT；无原厂样本
+11 Cadence PSpice / Allegro	Allegro SIM ASCII	missing	无原厂样本与解码
+12 Verilog / ModelSim	Verilog VCD	local	tests/reference/bus.vcd、tests/test_waveforms.py、test_large_samples.py，真实仿真及厂商转换输出
+12 Verilog / ModelSim	ModelSim WLF	missing	参考环境 Mentor 仅发现 Calibre，未有 ModelSim 转换器和真实 WLF
+13 Mentor ELDO/ADMS / AdiT	ELDO COU	missing	无可测试厂商样本
+13 Mentor ELDO/ADMS / AdiT	ELDO/ADMS WDB	missing	无可测试厂商样本；与 Vivado WDB 不同
+13 Mentor ELDO/ADMS / AdiT	AdiT TR0	missing	未找到 AdiT 专属真实文件；同扩展名 HSPICE POST 不计
+13 Mentor ELDO/ADMS / AdiT	AdiT TB0	missing	未找到 AdiT 专属真实文件
+14 SPICE3 / SmartSpice	RAW binary	partial	ngspice 一手二进制和测试 LTspice 文件，支持常见实数/复数定义；SmartSpice 生产文件未核实
+14 SPICE3 / SmartSpice	RAW ASCII	partial	ngspice 一手文本、tests/reference/ramp.raw 和真实多分析扫描；SmartSpice 生产文件未核实
+15 Agilent ADS / Touchstone	ADS .ds	missing	ADS 原厂二进制未取得实际样本
+15 Agilent ADS / Touchstone	Touchstone	partial	tests/test_extended_text_io.py、test_waveforms.py；公开和自建 1.x/2.0 文件，单端矩阵、部分噪声，混合模式未覆盖
+16 Common Simulation Data Format	CSDF	partial	真实 参考环境 HSPICE CSDF，tests/test_simulation_formats.py；兼容已验证的十进制和旧 PSpice 十六进制索引
+17 Text / CSV	text file	local	tests/test_extended_text_io.py；实际 参考环境 导出 WaveView 表，实数/复数/二维/无标题、列读取的已知布局
+17 Text / CSV	CSV	local	tests/test_waveforms.py 导入与本机回环；数字、总线和模拟量
+18 Other in-house simulator formats	SDIF	missing	缺原厂样本和规范
+18 Other in-house simulator formats	MICS	missing	缺原厂样本和规范
+18 Other in-house simulator formats	TI-punch	missing	缺原厂样本和规范
+19 Synopsys WDF	WDF	backend	参考环境 原厂真实 WDF 3.01 模拟、AC、数字/总线读回；使用 WaveView -c 和转换工具；无本机独立解码
+20 Binary scope data	Tektronix WFM	partial	tests/test_scope_import.py；厂商仓库真实模拟、数字、100 FastFrame 和 I/Q；其它存储布局未验证
+20 Binary scope data	Agilent/Keysight BIN	partial	tests/test_scope_import.py；自建模拟/峰值和数字缓冲段与 Keysight 官方脚本逐样本对照，无真实仪器文件
+20 Binary scope data	Teledyne LeCroy TRC	partial	tests/test_scope_import.py；公开实测普通及 20 段序列；LECROY_2_3，RIS/双数据阵列/超 2 GB 扩展未覆盖
+21 Model files	IBIS	partial	TI 实际 SN74LVC1G04 Rev C，28 个表格/84 条曲线；tests/test_model_import.py；I/V 与 V/T，无 AMI/完整模型仿真
+21 Model files	Synopsys Liberty	partial	真实 IHP SG13G2 TT NLDM .lib，90 个单元/轴组合；tests/test_model_import.py；一维/二维时序，CCS/LVF 未覆盖

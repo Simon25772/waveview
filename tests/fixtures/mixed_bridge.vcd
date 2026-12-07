@@ -1,0 +1,29 @@
+$date
+	Thu Dec  3 11:00:22 2026
+$end
+
+$version
+	Synopsys VCS version S-2021.09-SP1_Full64
+$end
+
+$timescale
+	1ps
+$end
+
+$comment Csum: 1 00390a5aac9ea6e3 $end
+
+
+$scope module toggle $end
+$var reg 1 ! drive $end
+$upscope $end
+
+$enddefinitions $end
+
+#0
+$dumpvars
+0!
+$end
+#1000
+1!
+#4000
+0!
