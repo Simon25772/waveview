@@ -6,7 +6,6 @@ upstream tarball and verifies the same SHA-256 as a network download.
 """
 import argparse
 import hashlib
-import os
 from pathlib import Path
 import platform
 import plistlib
@@ -48,6 +47,8 @@ def build(arch, output, archive):
         if hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
             raise ValueError("Unexpected digest for the CPython distribution")
         resources = app / "Contents/Resources"
+        shutil.copyfile(ROOT / "scripts/third_party/macos-runtime-notices.txt",
+                        resources / "macos-runtime-notices.txt")
         runtime = resources / "runtime"
         runtime.mkdir()
         run("/usr/bin/tar", "-xzf", archive, "--strip-components", "1", "-C", runtime)

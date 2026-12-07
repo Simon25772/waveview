@@ -1,6 +1,4 @@
-#include <errno.h>
 #include <libgen.h>
-#include <limits.h>
 #include <mach-o/dyld.h>
 #include <stdio.h>
 #include <stdlib.h>
