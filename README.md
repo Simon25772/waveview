@@ -2,6 +2,23 @@
 
 Waveform Studio 是模拟与数字仿真波形查看器，可以浏览信号层级、叠加曲线、放置双游标、测量边沿与频率，以及保存和重开会话。支持通过 Tcl 或 Perl 执行一部分 WaveView ACE 命令。
 
+## Rust 桌面版
+
+`native/` 包含 0.6.0-alpha.1 的 Rust 实现。桌面版使用 egui，Linux 的 SSH 会话使用 Tk 8.6 或更新版本通过 X11 显示。文件解析、视图索引、分析、导出和 ACE 回调均在 Rust 进程中执行。打开和运行波形无需 Python。带许可证的文件格式使用本机相应的厂商转换器。
+
+在仓库根目录构建并打开波形：
+
+```sh
+cargo build --locked --release --manifest-path native/Cargo.toml
+native/target/release/waveview-rust tests/reference/ramp.raw
+```
+
+在 FourStar 已安装的账号中，使用 `ssh -Y FourStar` 登录后，运行 `~/.local/bin/waveview-rust /path/to/result.raw`。省略路径可打开交互示例。左侧双击信号显示或隐藏，滚轮缩放，拖动平移，Shift 拖动框选范围。在「分析」中可打开波形计算器、测量区间、查看采样和生成 FFT 或眼图。保存为 `.wvs` 会嵌入采样，可带到另一台机器。保存为 `.wvr` 会记录源文件、派生计算和联动视图，适合反复打开同一个工程。
+
+在一次 FourStar SSH/X11 对比中，显示同一个 RAW 文件的前四路信号，每路 1,000,001 点，绘图区宽 760 像素。连续缩放 12 次，含 Tk 画布更新和 X11 同步，v0.5.0 的单帧中位数为 582 ms，Rust 版为 91 ms。网络、显示服务器和数据密度均会影响结果。可用仓库的基准程序在自己的连接上复测。[X11 对比基准](native/benchmarks/x11_compare.py)
+
+运行 `cargo test --locked --manifest-path native/Cargo.toml` 可检查导入、会话和图形操作，并把支持的 ACE 脚本输出与原版结果比较。ACE 测试和批处理需要 Tcl 8.6 或 9。用 `WAVEVIEW_TCL_LIBRARY` 可指定动态库，用 `WAVEVIEW_WISH` 可选择 X11 的 wish。Windows 使用系统 OpenGL 驱动。Linux 发布包依赖系统桌面库，SSH 转发还需可用的 Tk。v0.5.0 的商业联动、部分 ACE GUI 命令、专项分析和所有 SX 面板属性仍需在 Rust 版逐项验收。[原版 ACE 对照](native/tests/ace_reference.rs)
+
 ## 下载和运行
 
 在 [GitHub Releases](https://github.com/Simon25772/waveview/releases) 下载对应系统的发行包。打开应用会显示一个混合信号示例。双击左侧信号即可添加曲线，也可以从「文件 → 打开波形…」选择自己的 RAW、VCD 或 HSPICE 结果。

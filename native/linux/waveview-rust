@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+# The desktop on an SSH login reads the server's files and uses its forwarded display.
+here=$(dirname "$(readlink -f -- "$0")")
+tk=${WAVEVIEW_TK_HOME:-"$HOME/.local/share/waveform-studio/runtime-py311"}
+if [ -z "${WAVEVIEW_WISH:-}" ] && [ -x "$tk/bin/wish" ]; then
+    WAVEVIEW_WISH="$tk/bin/wish"; export WAVEVIEW_WISH
+fi
+if [ -z "${WAVEVIEW_TCL_LIBRARY:-}" ] && [ -r "$tk/lib/libtcl8.6.so" ]; then
+    WAVEVIEW_TCL_LIBRARY="$tk/lib/libtcl8.6.so"; export WAVEVIEW_TCL_LIBRARY
+fi
+exec "$here/bin/waveview-rust" "$@"

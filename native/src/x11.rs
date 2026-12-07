@@ -1,0 +1,1103 @@
+//! Server-side Tk frontend. Only the visible pixel geometry crosses into Tk.
+//! Waveform storage, reduction, cursor queries and navigation stay in Rust.
+use crate::{
+    io::{self, Dataset, Signal, Values},
+    render::TraceIndex,
+    session::{self, Axis, Derivation, Radix, RfMode, RfView, Session, SmithInput, Step, Tab},
+    tools::{self, Transform},
+};
+use std::sync::Arc;
+use std::{
+    fmt::Write as _,
+    io::{BufRead, BufReader, BufWriter, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+const LEFT: f64 = 128.;
+const COLORS: [&str; 8] = [
+    "#61d6a7", "#ffc874", "#7ebaff", "#e897c8", "#a3dc82", "#e38c66", "#afa7f7", "#85d1e2",
+];
+
+fn text(s: &str) -> String {
+    let mut output = String::with_capacity(s.len() + 2);
+    output.push('"');
+    for c in s.chars() {
+        match c {
+            '$' | '[' | ']' | '\\' | '"' => {
+                output.push('\\');
+                output.push(c)
+            }
+            '\n' => output.push_str("\\n"),
+            '\r' => output.push_str("\\r"),
+            _ => output.push(c),
+        }
+    }
+    output.push('"');
+    output
+}
+
+fn decode(field: &str) -> Option<String> {
+    if field.len() % 2 != 0 {
+        return None;
+    }
+    let bytes = field
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|v| Some((char::from(v[0]).to_digit(16)? * 16 + char::from(v[1]).to_digit(16)?) as u8))
+        .collect::<Option<Vec<_>>>()?;
+    String::from_utf8(bytes).ok()
+}
+
+struct Plot {
+    data: Arc<Dataset>,
+    path: Option<PathBuf>,
+    derivation: Option<Derivation>,
+    index: Vec<Option<TraceIndex>>,
+    shown: Vec<usize>,
+    full: [f64; 2],
+    range: [f64; 2],
+    cursors: [Option<f64>; 2],
+    history: Vec<[f64; 2]>,
+    rf: Option<RfView>,
+    overlay: bool,
+    log_x: bool,
+    radix: Radix,
+}
+impl Plot {
+    fn new(data: impl Into<Arc<Dataset>>, path: Option<PathBuf>) -> Self {
+        let data = data.into();
+        let min = data
+            .signals
+            .iter()
+            .filter_map(|s| s.x.first().copied())
+            .fold(f64::INFINITY, f64::min);
+        let max = data
+            .signals
+            .iter()
+            .filter_map(|s| s.x.last().copied())
+            .fold(f64::NEG_INFINITY, f64::max);
+        let full = if !min.is_finite() {
+            [0., 1.]
+        } else if max > min {
+            [min, max]
+        } else {
+            [min, min + 1.]
+        };
+        let len = data.signals.len();
+        Self {
+            data,
+            path,
+            derivation: None,
+            index: (0..len).map(|_| None).collect(),
+            shown: (0..len.min(4)).collect(),
+            full,
+            range: full,
+            cursors: [None, None],
+            history: Vec::new(),
+            rf: None,
+            overlay: false,
+            log_x: false,
+            radix: Radix::Binary,
+        }
+    }
+    fn change_range(&mut self, new: [f64; 2]) {
+        if new[0] < new[1] && new.iter().all(|v| v.is_finite()) && self.range != new {
+            if self.history.len() == 64 {
+                self.history.remove(0);
+            }
+            self.history.push(self.range);
+            self.range = new;
+        }
+    }
+    fn tab(&self) -> Tab {
+        Tab {
+            source: self.path.clone(),
+            plot: self.data.name.clone(),
+            shown: self
+                .shown
+                .iter()
+                .map(|&i| self.data.signals[i].name.clone())
+                .collect(),
+            range: self.range,
+            cursors: self.cursors,
+            overlay: self.overlay,
+            rf: self.rf.clone(),
+            log_x: self.log_x,
+            radix: self.radix,
+            derivation: self.derivation.clone(),
+        }
+    }
+}
+fn read_value(s: &Signal, x: f64, radix: Radix) -> String {
+    let i = s.x.partition_point(|t| *t <= x);
+    if i == 0 || x > *s.x.last().unwrap() {
+        return "—".into();
+    }
+    match &s.y {
+        Values::Logic(v) => radix.format(&v[i - 1]).into_owned(),
+        Values::Analog(v) => {
+            let a = i - 1;
+            let y = if i == s.x.len() || s.x[a] == x {
+                v[a]
+            } else {
+                v[a] + (v[i] - v[a]) * (x - s.x[a]) / (s.x[i] - s.x[a])
+            };
+            format!("{y:.5e}")
+        }
+    }
+}
+/// Paint sparse logic as exact intervals. Sub-pixel activity is reduced to a transition mark.
+#[allow(clippy::too_many_arguments)]
+fn draw_logic(
+    out: &mut String,
+    s: &Signal,
+    values: &io::LogicSamples,
+    a: f64,
+    b: f64,
+    width: f64,
+    y: f64,
+    h: f64,
+    color: &str,
+    axis: Axis,
+    radix: Radix,
+) {
+    if s.x.is_empty() {
+        return;
+    }
+    let map = |t: f64| LEFT + width * axis.fraction(t).clamp(0., 1.);
+    let hi = y + h * 0.18;
+    let low = y + h * 0.82;
+    let middle = (hi + low) / 2.;
+    let last = s.x.partition_point(|&x| x <= b);
+    let mut i = s.x.partition_point(|&x| x <= a).saturating_sub(1);
+    let mut points = String::new();
+    while i < last {
+        let x = map(s.x[i]);
+        let cutoff = axis.at((x - LEFT + 1.) / width);
+        let next = i + 1 + s.x[i + 1..last].partition_point(|&t| t < cutoff);
+        let stop = map(s.x.get(next).copied().unwrap_or(b));
+        let val = &values[next - 1];
+        if next > i + 1 {
+            writeln!(out, "stroke {color} {{{x:.1} {hi:.1} {x:.1} {low:.1}}}").unwrap();
+        }
+        if val == "0" || val == "1" {
+            let level = if val == "0" { low } else { hi };
+            write!(points, "{x:.1} {level:.1} {stop:.1} {level:.1} ").unwrap();
+        } else {
+            if !points.is_empty() {
+                writeln!(out, "stroke {color} {{{points}}}").unwrap();
+                points.clear();
+            }
+            let k = 2_f64.min((stop - x) / 2.);
+            let line = if val == "x" { "#ed8b80" } else { color };
+            writeln!(out,"stroke {line} {{{x:.1} {middle:.1} {:.1} {hi:.1} {:.1} {hi:.1} {stop:.1} {middle:.1} {:.1} {low:.1} {:.1} {low:.1} {x:.1} {middle:.1}}}",x+k,stop-k,stop-k,x+k).unwrap();
+            if stop - x > 18. && h > 15. {
+                let label: String = radix
+                    .format(val)
+                    .chars()
+                    .take(((stop - x) / 8.).min(80.) as usize)
+                    .collect();
+                writeln!(
+                    out,
+                    "label {:.1} {middle:.1} {} {line}",
+                    x + 3.,
+                    text(&label)
+                )
+                .unwrap();
+            }
+        }
+        i = next;
+    }
+    if !points.is_empty() {
+        writeln!(out, "stroke {color} {{{points}}}").unwrap();
+    }
+}
+fn rf_cursors(
+    out: &mut String,
+    chart: &crate::export::RfChart,
+    unit: &str,
+    cursors: [Option<f64>; 2],
+) {
+    writeln!(out, "$::target delete cursor").unwrap();
+    let mut readings = Vec::new();
+    for (j, t) in cursors.into_iter().enumerate() {
+        if let Some(t) = t {
+            let id = if j == 0 { "A" } else { "B" };
+            let color = if j == 0 { "#f6d365" } else { "#f9a7b0" };
+            for i in 0..chart.len() {
+                if let Some((p, readout)) = chart.marker(i, t) {
+                    if let Some((x, y)) = p {
+                        writeln!(out,"$::target create oval {:.2} {:.2} {:.2} {:.2} -outline {color} -width 2 -tags cursor;$::target create text {:.2} {:.2} -text {id} -fill {color} -tags cursor",x-4.,y-4.,x+4.,y+4.,x+9.,y-6.).unwrap();
+                    }
+                    readings.push(format!(
+                        "{id} {t:.6e} {unit}   {}   {readout}",
+                        chart.label(i)
+                    ));
+                }
+            }
+        }
+    }
+    let info = if readings.is_empty() {
+        "单击轨迹定位游标，Shift+单击放置 B，滚轮调整半径".into()
+    } else {
+        readings.join("    ")
+    };
+    writeln!(out, "showstatus {}", text(&info)).unwrap();
+}
+
+struct Viewer {
+    plots: Vec<Plot>,
+    active: usize,
+    width: f64,
+    height: f64,
+    comparison: Option<session::Comparison>,
+    snap: bool,
+}
+impl Viewer {
+    fn open(&mut self, path: &Path) -> Result<(), String> {
+        if session::is_session(path) {
+            let (state, datasets) = session::open(path)?;
+            let mut plots = Vec::with_capacity(datasets.len());
+            for (tab, ds) in state.tabs.into_iter().zip(datasets) {
+                let mut p = Plot::new(ds, tab.source);
+                p.shown = tab
+                    .shown
+                    .iter()
+                    .filter_map(|name| p.data.signals.iter().position(|s| &s.name == name))
+                    .collect();
+                p.range = tab.range;
+                p.cursors = tab.cursors;
+                p.overlay = tab.overlay;
+                if let Some(rf) = &tab.rf {
+                    rf.resolve(&p.data)?;
+                }
+                p.rf = tab.rf;
+                p.log_x = tab.log_x;
+                p.radix = tab.radix;
+                p.derivation = tab.derivation;
+                plots.push(p);
+            }
+            self.plots = plots;
+            self.active = state.active;
+            self.comparison = state.comparison;
+        } else {
+            let path = path.canonicalize().map_err(|e| e.to_string())?;
+            let more = session::named_datasets(io::load(&path)?);
+            if more.is_empty() {
+                return Err("文件没有波形数据集".into());
+            }
+            self.active = self.plots.len();
+            self.plots
+                .extend(more.into_iter().map(|d| Plot::new(d, Some(path.clone()))));
+        }
+        Ok(())
+    }
+    fn lists(&self, out: &mut String) {
+        let p = &self.plots[self.active];
+        let files = self
+            .plots
+            .iter()
+            .map(|r| text(&r.data.name))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let names = p
+            .data
+            .signals
+            .iter()
+            .map(|s| text(&s.name))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let ids = p
+            .shown
+            .iter()
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join(" ");
+        writeln!(
+            out,
+            "setfiles [list {files}] {};setnames [list {names}] {{{ids}}};set ::overlay {}",
+            self.active,
+            u8::from(p.overlay)
+        )
+        .unwrap();
+        if let Some(rf) = &p.rf {
+            let ids = rf
+                .resolve(&p.data)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(r, i)| format!("{r} {i}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            writeln!(
+                out,
+                "setrf {:?} {:?} {} {} {{{ids}}}",
+                rf.mode,
+                rf.input,
+                rf.z0,
+                rf.radius.map_or_else(|| "auto".into(), |r| r.to_string())
+            )
+            .unwrap();
+        } else {
+            writeln!(out, "setrf Waveform Reflection 50 auto {}", "{}").unwrap();
+        }
+        writeln!(
+            out,
+            "set ::domain [list {} {}];set ::logx {};set ::radix {:?}",
+            p.full[0],
+            p.full[1],
+            u8::from(p.log_x),
+            p.radix
+        )
+        .unwrap();
+    }
+    fn draw(&mut self, out: &mut String) {
+        let w = self.width;
+        let h = self.height;
+        let plot = &mut self.plots[self.active];
+        if let Some(rf) = &plot.rf {
+            match crate::export::RfChart::new(&plot.data, rf, plot.range, w, h) {
+                Ok(chart) => {
+                    writeln!(
+                        out,
+                        "beginframe {}",
+                        text(&format!("{} · {}", plot.data.name, chart.title()))
+                    )
+                    .unwrap();
+                    let line = |out: &mut String, color: &str, pts: Vec<(f64, f64)>| {
+                        let mut coords = String::new();
+                        for &(x, y) in &pts {
+                            write!(coords, "{x:.2} {y:.2} ").unwrap();
+                        }
+                        if let [(x, y)] = pts.as_slice() {
+                            writeln!(out, "rfdot {x:.2} {y:.2} {color}").unwrap();
+                        } else {
+                            writeln!(out, "stroke {color} {{{coords}}}").unwrap();
+                        }
+                    };
+                    for points in chart.grid() {
+                        line(out, "#314956", points);
+                    }
+                    for ((x, y), tick) in chart.ticks() {
+                        writeln!(out, "label {x:.1} {y:.1} {} #adbdc7 center", text(&tick))
+                            .unwrap();
+                    }
+                    writeln!(out, "label 8 12 {} #d5e2e9", text(&chart.title())).unwrap();
+                    for i in 0..chart.len() {
+                        let color = COLORS[i % COLORS.len()];
+                        for points in chart.trace(i) {
+                            line(out, color, points);
+                        }
+                        writeln!(
+                            out,
+                            "label 8 {} {} {color}",
+                            32 + 16 * i,
+                            text(&chart.label(i))
+                        )
+                        .unwrap();
+                    }
+                    writeln!(out, "endframe").unwrap();
+                    rf_cursors(out, &chart, &plot.data.unit, plot.cursors);
+                }
+                Err(e) => {
+                    writeln!(
+                        out,
+                        "beginframe {};endframe;showstatus {}",
+                        text(&plot.data.name),
+                        text(&e)
+                    )
+                    .unwrap();
+                }
+            }
+            return;
+        }
+        let [a, b] = plot.range;
+        let pw = (w - LEFT - 12.).max(2.);
+        let top = 16.;
+        let bottom = (h - 32.).max(top + 1.);
+        let axis = Axis::new([a, b], plot.log_x);
+        let mapx = |x: f64| LEFT + axis.fraction(x) * pw;
+        writeln!(out, "beginframe {}", text(&plot.data.name)).unwrap();
+        for tick in 0..=6 {
+            let x = LEFT + pw * tick as f64 / 6.;
+            let unit = &plot.data.unit;
+            writeln!(
+                out,
+                "stroke #233948 {{{x:.1} {top} {x:.1} {bottom}}};label {x:.1} {:.0} {} #bacad5 {}",
+                bottom + 12.,
+                text(&format!("{:.3e} {unit}", axis.at(tick as f64 / 6.))),
+                if tick == 6 { "e" } else { "w" }
+            )
+            .unwrap();
+        }
+        let shown = &plot.shown;
+        let mut overall = (f64::INFINITY, f64::NEG_INFINITY);
+        for &i in shown {
+            let s = &plot.data.signals[i];
+            if matches!(&s.y, Values::Logic(_)) {
+                continue;
+            }
+            let idx = plot.index[i].get_or_insert_with(|| TraceIndex::new(s));
+            if let Some((lo, hi)) = idx.bounds(s) {
+                overall = (overall.0.min(lo), overall.1.max(hi));
+            }
+        }
+        for (row, &i) in shown.iter().enumerate() {
+            let s = &plot.data.signals[i];
+            let color = COLORS[row % COLORS.len()];
+            let lines = shown.len().max(1) as f64;
+            let lane = if plot.overlay {
+                bottom - top
+            } else {
+                (bottom - top) / lines
+            };
+            let y = if plot.overlay {
+                top
+            } else {
+                top + row as f64 * lane
+            };
+            let ty = if plot.overlay {
+                top + row as f64 * 18.
+            } else {
+                y + lane / 2.
+            };
+            writeln!(out, "label 5 {ty:.1} {} {color}", text(&s.name)).unwrap();
+            if let Values::Logic(v) = &s.y {
+                draw_logic(out, s, v, a, b, pw, y, lane, color, axis, plot.radix);
+                continue;
+            }
+            let idx = plot.index[i].as_ref().unwrap();
+            let (mut lo, mut hi) = if plot.overlay {
+                overall
+            } else {
+                idx.bounds(s).unwrap_or((0., 1.))
+            };
+            if lo == hi {
+                lo -= 0.5;
+                hi += 0.5;
+            }
+            let mapy = |value: f64| y + lane * (0.9 - 0.8 * (value - lo) / (hi - lo));
+            if hi.is_finite() && lo.is_finite() && (lane > 40. || plot.overlay && row == 0) {
+                writeln!(
+                    out,
+                    "label {:.1} {:.1} {} {} e;label {:.1} {:.1} {} {} e",
+                    LEFT - 4.,
+                    y + lane * 0.1,
+                    text(&format!("{hi:.3e}")),
+                    color,
+                    LEFT - 4.,
+                    y + lane * 0.9,
+                    text(&format!("{lo:.3e}")),
+                    color
+                )
+                .unwrap();
+            }
+
+            let points = if plot.log_x && a > 0. {
+                idx.visible_log(s, a, b, pw as usize)
+            } else {
+                idx.visible(s, a, b, pw as usize)
+            };
+            let mut coords = String::new();
+            let mut last: Option<(f64, f64)> = None;
+            let flush = |coords: &mut String, out: &mut String| {
+                if !coords.is_empty() {
+                    writeln!(out, "stroke {color} {{{coords}}}").unwrap();
+                    coords.clear();
+                }
+            };
+            for point in points {
+                if !point.y.is_finite() {
+                    flush(&mut coords, out);
+                    last = None;
+                    continue;
+                }
+                if let Some((px, py)) = last {
+                    let left = px.max(a);
+                    let right = point.x.min(b);
+                    if right >= left && point.x >= a && px <= b {
+                        let interpolate = |x: f64| {
+                            if point.x == px {
+                                point.y
+                            } else {
+                                py + (point.y - py) * (x - px) / (point.x - px)
+                            }
+                        };
+                        if coords.is_empty() {
+                            write!(coords, "{:.1} {:.1} ", mapx(left), mapy(interpolate(left)))
+                                .unwrap();
+                        }
+                        write!(
+                            coords,
+                            "{:.1} {:.1} ",
+                            mapx(right),
+                            mapy(interpolate(right))
+                        )
+                        .unwrap();
+                    }
+                }
+                last = Some((point.x, point.y));
+            }
+            flush(&mut coords, out);
+        }
+        writeln!(out, "endframe").unwrap();
+        self.cursors(out);
+    }
+    fn cursors(&self, out: &mut String) {
+        let plot = &self.plots[self.active];
+        if let Some(rf) = &plot.rf {
+            if let Ok(chart) =
+                crate::export::RfChart::new(&plot.data, rf, plot.range, self.width, self.height)
+            {
+                rf_cursors(out, &chart, &plot.data.unit, plot.cursors);
+            }
+            return;
+        }
+        let shown = &plot.shown;
+        let [a, b] = plot.range;
+        let top = 16.;
+        let bottom = (self.height - 32.).max(top + 1.);
+        let pw = (self.width - LEFT - 12.).max(2.);
+        let axis = Axis::new([a, b], plot.log_x);
+        let mapx = |x: f64| LEFT + axis.fraction(x) * pw;
+        writeln!(out, "$::target delete cursor").unwrap();
+        let mut info = Vec::new();
+        for (i, marker) in plot.cursors.iter().enumerate() {
+            if let Some(x) = marker {
+                if *x >= a && *x <= b {
+                    let px = mapx(*x);
+                    let color = if i == 0 { "#f6d365" } else { "#f9a7b0" };
+                    writeln!(out,"$::target create line {px:.1} {top} {px:.1} {bottom} -fill {color} -tags cursor").unwrap();
+                }
+                let values = shown
+                    .iter()
+                    .take(3)
+                    .map(|&j| {
+                        let s = &plot.data.signals[j];
+                        format!("{}={}", s.name, read_value(s, *x, plot.radix))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                info.push(format!(
+                    "{} {:.5e} {}  {values}",
+                    if i == 0 { "A" } else { "B" },
+                    x,
+                    plot.data.unit
+                ));
+            }
+        }
+        if let [Some(x), Some(y)] = plot.cursors {
+            info.push(format!("Δx {:.5e} {}", y - x, plot.data.unit));
+        }
+        if info.is_empty() {
+            info.push(format!(
+                "{} 路信号，显示 {} 路   ·   滚轮缩放，右键拖动平移",
+                plot.data.signals.len(),
+                shown.len()
+            ));
+        }
+        writeln!(out, "showstatus {}", text(&info.join("    "))).unwrap();
+    }
+    fn event(&mut self, args: &[String], out: &mut String) -> Result<(), String> {
+        let arg = |i: usize| {
+            args.get(i)
+                .map(String::as_str)
+                .ok_or("missing argument".to_owned())
+        };
+        let num = |i| arg(i)?.parse::<f64>().map_err(|e| e.to_string());
+        match arg(0)? {
+            "ready" => self.lists(out),
+            "open" => {
+                self.open(Path::new(arg(1)?))?;
+                self.lists(out);
+            }
+            "run" => {
+                let i: usize = arg(1)?.parse().map_err(|_| "invalid run")?;
+                if i < self.plots.len() {
+                    self.active = i;
+                    self.lists(out);
+                }
+            }
+            "rf" => {
+                let p = &mut self.plots[self.active];
+                if arg(1)? == "Waveform" {
+                    p.rf = None;
+                } else {
+                    let mode = match arg(1)? {
+                        "Polar" => RfMode::Polar,
+                        "Smith" => RfMode::Smith,
+                        _ => return Err("未知 RF 图类型".into()),
+                    };
+                    let input = match arg(2)? {
+                        "Reflection" => SmithInput::Reflection,
+                        "Impedance" => SmithInput::Impedance,
+                        "Admittance" => SmithInput::Admittance,
+                        _ => return Err("请选择反射系数、阻抗或导纳".into()),
+                    };
+                    let radius = if arg(4)? == "auto" || arg(4)?.is_empty() {
+                        None
+                    } else {
+                        Some(num(4)?)
+                    };
+                    let mut pairs = Vec::new();
+                    let ids = args.get(5..).ok_or("请选择实部和虚部")?;
+                    if ids.len() % 2 != 0 {
+                        return Err("复数分量不成对".into());
+                    }
+                    for names in ids.chunks_exact(2) {
+                        let component = |v: &str| {
+                            v.parse::<usize>()
+                                .ok()
+                                .and_then(|i| p.data.signals.get(i))
+                                .map(|s| s.name.clone())
+                                .ok_or("无效的复数分量")
+                        };
+                        pairs.push((component(&names[0])?, component(&names[1])?));
+                    }
+                    let view = RfView {
+                        mode,
+                        input,
+                        z0: num(3)?,
+                        radius,
+                        pairs,
+                    };
+                    view.resolve(&p.data)?;
+                    p.rf = Some(view);
+                }
+                self.lists(out);
+            }
+            "draw" => {
+                self.width = num(1)?.max(160.);
+                self.height = num(2)?.max(60.);
+            }
+            "measure" => {
+                let p = &self.plots[self.active];
+                let index = arg(1)?.parse::<usize>().map_err(|_| "请选择信号")?;
+                let range = match p.cursors {
+                    [Some(a), Some(b)] if a != b => [a.min(b), a.max(b)],
+                    _ => p.range,
+                };
+                let signal = p.data.signals.get(index).ok_or("请选择信号")?;
+                let threshold = args
+                    .get(2)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.parse::<f64>().map_err(|_| "阈值必须为数值"))
+                    .transpose()?;
+                let report = crate::measurements::measure(signal, range, threshold)?;
+                let rows = report
+                    .rows(&p.data.unit)
+                    .into_iter()
+                    .map(|(name, val, unit)| {
+                        let value = val.map_or_else(|| "—".to_owned(), |v| format!("{v:.6e}"));
+                        format!("[list {} {} {}]", text(name), text(&value), text(&unit))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                writeln!(
+                    out,
+                    "measurements {} {} [list {rows}]",
+                    text(&signal.name),
+                    text(&format!(
+                        "{} … {} {}",
+                        report.range[0], report.range[1], p.data.unit
+                    ))
+                )
+                .unwrap();
+                return Ok(());
+            }
+            "transform" => {
+                let p = &self.plots[self.active];
+                let index = arg(1)?.parse::<usize>().map_err(|_| "请选择信号")?;
+                let op = match arg(2)? {
+                    "eq" => Transform::Equation(arg(3)?.into()),
+                    "fft" => Transform::Fft,
+                    "hist" => Transform::Histogram(arg(3)?.parse().map_err(|_| "需要整数分箱数")?),
+                    "eye" => Transform::Eye(num(3)?),
+                    "deriv" => Transform::Derivative,
+                    "integ" => Transform::Integral,
+                    _ => return Err("未知分析".into()),
+                };
+                let result = tools::transform(&p.data, index, op.clone())?;
+                let mut recipe = p.derivation.clone().unwrap_or_else(|| Derivation {
+                    plot: p.data.name.clone(),
+                    steps: vec![],
+                });
+                recipe.steps.push(Step {
+                    signal: p.data.signals[index].name.clone(),
+                    op: op.clone(),
+                });
+                let mut plot = Plot::new(result, p.path.clone());
+                if matches!(op, Transform::Eye(_)) {
+                    plot.shown = (0..plot.data.signals.len()).collect();
+                    plot.overlay = true;
+                }
+                plot.derivation = Some(recipe);
+                self.active = self.plots.len();
+                self.plots.push(plot);
+                self.lists(out);
+            }
+            "compare" => {
+                let raw = arg(1)?;
+                self.comparison = if raw == "off" {
+                    None
+                } else {
+                    let i = raw.parse::<usize>().map_err(|_| "无效的数据页")?;
+                    if i >= self.plots.len() || i == self.active {
+                        return Err("请选取另一页作比较".into());
+                    }
+                    let linked = arg(2)? == "1";
+                    if linked
+                        && crate::analysis::compatible_units(
+                            &self.plots[self.active].data.unit,
+                            &self.plots[i].data.unit,
+                        )
+                        .is_none()
+                    {
+                        return Err("横轴单位不兼容，取消同步可分别查看".into());
+                    }
+                    Some(session::Comparison { tab: i, linked })
+                };
+            }
+            "snap" => {
+                self.snap = arg(1)? == "1";
+                return Ok(());
+            }
+            "samples" => {
+                let p = &self.plots[self.active];
+                let index = arg(1)?.parse::<usize>().map_err(|_| "请选择信号")?;
+                let s = p.data.signals.get(index).ok_or("请选择信号")?;
+                let start = arg(2)?
+                    .parse::<usize>()
+                    .map_err(|_| "行号无效")?
+                    .min(s.x.len().saturating_sub(1));
+                let end = (start + 128).min(s.x.len());
+                let rows = (start..end)
+                    .map(|i| {
+                        let y = match &s.y {
+                            Values::Logic(v) => v[i].to_owned(),
+                            Values::Analog(v) => v[i].to_string(),
+                        };
+                        format!("[list {i} {} {}]", s.x[i], text(&y))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                writeln!(
+                    out,
+                    "sampletable {index} {} {} {start} {end} {} [list {rows}]",
+                    text(&s.name),
+                    text(&p.data.unit),
+                    s.x.len()
+                )
+                .unwrap();
+                return Ok(());
+            }
+            "workspace" => {
+                let path = Path::new(arg(1)?);
+                session::check_destination(
+                    path,
+                    self.plots.iter().filter_map(|p| p.path.as_deref()),
+                )?;
+                let runs = self
+                    .plots
+                    .iter()
+                    .map(|p| {
+                        (
+                            &*p.data,
+                            io::LegacyView {
+                                left: p.range[0],
+                                right: p.range[1],
+                                cursors: p.cursors,
+                                selected: p.shown.clone(),
+                                rf: p.rf.clone(),
+                                log: p.log_x,
+                                radix: Some(p.radix.label().into()),
+                            },
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                return io::write_portable_session(path, &runs, self.active);
+            }
+            "save" => {
+                let path = Path::new(arg(1)?);
+                session::check_destination(
+                    path,
+                    self.plots.iter().filter_map(|p| p.path.as_deref()),
+                )?;
+                Session {
+                    version: 1,
+                    comparison: self.comparison,
+                    active: self.active,
+                    tabs: self.plots.iter().map(Plot::tab).collect(),
+                }
+                .write(path)?;
+                return Ok(());
+            }
+            "mat" | "svg" | "csv" => {
+                let path = Path::new(arg(1)?);
+                session::check_destination(
+                    path,
+                    self.plots.iter().filter_map(|p| p.path.as_deref()),
+                )?;
+                let p = &self.plots[self.active];
+                if arg(0)? == "mat" {
+                    return session::atomic_write(path, |f| io::write_mat(f, &p.data, &p.shown));
+                }
+                if arg(0)? == "svg" {
+                    if let Some(rf) = &p.rf {
+                        return crate::export::svg_rf(path, &p.data, rf, p.range, p.cursors);
+                    }
+                    return crate::export::svg_view(
+                        path, &p.data, &p.shown, p.range, p.cursors, p.overlay, p.log_x, p.radix,
+                    );
+                }
+                return session::export_csv(path, &p.data, &p.shown);
+            }
+            op => {
+                let p = &mut self.plots[self.active];
+                let [a, b] = p.range;
+                let axis = Axis::new([a, b], p.log_x);
+                let width = (self.width - LEFT - 12.).max(2.);
+                let loc = |pixel: f64| axis.at((pixel - LEFT) / width);
+                match op {
+                    "pickrf" => {
+                        let rf = p.rf.as_ref().ok_or("当前视图不是 RF 图")?;
+                        let chart = crate::export::RfChart::new(
+                            &p.data,
+                            rf,
+                            p.range,
+                            self.width,
+                            self.height,
+                        )?;
+                        p.cursors[usize::from(arg(3)? == "B")] = chart.nearest(num(1)?, num(2)?);
+                    }
+                    "fit" if p.rf.is_some() => {
+                        p.rf.as_mut().unwrap().radius = None;
+                        p.change_range(p.full);
+                    }
+                    "zoom" if p.rf.is_some() => {
+                        let view = p.rf.as_ref().unwrap();
+                        let chart = crate::export::RfChart::new(
+                            &p.data,
+                            view,
+                            p.range,
+                            self.width,
+                            self.height,
+                        )?;
+                        let radius = chart.radius * num(2)?;
+                        if radius.is_finite() && radius > 0. {
+                            p.rf.as_mut().unwrap().radius = Some(radius);
+                        }
+                    }
+                    "pan" | "box" | "pick" if p.rf.is_some() => return Ok(()),
+                    "toggle" => {
+                        let i: usize = arg(1)?.parse().map_err(|_| "invalid signal")?;
+                        if i >= p.data.signals.len() {
+                            return Err("invalid signal".into());
+                        }
+                        if let Some(j) = p.shown.iter().position(|&n| n == i) {
+                            p.shown.remove(j);
+                        } else {
+                            p.shown.push(i);
+                        }
+                        let ids = p
+                            .shown
+                            .iter()
+                            .map(usize::to_string)
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        writeln!(out, "set ::shown {{{ids}}}; refreshselected {i}").unwrap();
+                    }
+                    "log" => {
+                        let enabled = arg(1)? == "1";
+                        if enabled && p.range[0] <= 0. {
+                            let first = p
+                                .data
+                                .signals
+                                .iter()
+                                .filter_map(|s| s.x.get(s.x.partition_point(|&x| x <= 0.)).copied())
+                                .fold(f64::INFINITY, f64::min);
+                            if first >= p.range[1] {
+                                return Err("对数轴至少需要两个正横坐标".into());
+                            }
+                            p.change_range([first, p.range[1]]);
+                        }
+                        p.log_x = enabled;
+                    }
+                    "radix" => {
+                        p.radix = match arg(1)? {
+                            "Binary" => Radix::Binary,
+                            "Octal" => Radix::Octal,
+                            "Hex" => Radix::Hex,
+                            "Unsigned" => Radix::Unsigned,
+                            "Signed" => Radix::Signed,
+                            _ => return Err("无效的进制".into()),
+                        }
+                    }
+                    "move" => {
+                        let id = arg(1)?.parse::<usize>().map_err(|_| "无效的信号")?;
+                        let j = p
+                            .shown
+                            .iter()
+                            .position(|&i| i == id)
+                            .ok_or("该信号尚未显示")?;
+                        let dest = if arg(2)? == "up" {
+                            j.saturating_sub(1)
+                        } else {
+                            (j + 1).min(p.shown.len() - 1)
+                        };
+                        p.shown.swap(j, dest);
+                    }
+                    "fit" => p.change_range(p.full),
+                    "box" => {
+                        let x = loc(num(1)?);
+                        let y = loc(num(2)?);
+                        p.change_range([x.min(y), x.max(y)]);
+                    }
+                    "range" => {
+                        let range = [num(1)?, num(2)?];
+                        p.change_range(range);
+                    }
+                    "back" => {
+                        if let Some(last) = p.history.pop() {
+                            p.range = last;
+                        }
+                    }
+                    "clear" => p.cursors = [None, None],
+                    "overlay" => p.overlay = arg(1)? == "1",
+                    "zoom" => {
+                        let center = (num(1)? - LEFT) / width;
+                        let k = num(2)?;
+                        p.change_range([
+                            axis.at(center * (1. - k)),
+                            axis.at(center + (1. - center) * k),
+                        ]);
+                    }
+                    "pan" => {
+                        let d = num(1)? / width;
+                        p.change_range([axis.at(d), axis.at(1. + d)]);
+                    }
+                    "pick" => {
+                        p.cursors[usize::from(arg(2)? == "B")] = Some({
+                            let x = loc(num(1)?).clamp(a, b);
+                            let grid = if self.snap {
+                                p.shown.first().map(|&i| &p.data.signals[i].x)
+                            } else {
+                                None
+                            };
+                            grid.and_then(|g| {
+                                let k = g.partition_point(|t| *t < x);
+                                let lo = g.get(k.saturating_sub(1));
+                                let hi = g.get(k);
+                                match (lo, hi) {
+                                    (Some(&l), Some(&h)) => {
+                                        Some(if x - l <= h - x { l } else { h })
+                                    }
+                                    (Some(&l), _) => Some(l),
+                                    (_, Some(&h)) => Some(h),
+                                    _ => None,
+                                }
+                            })
+                            .unwrap_or(x)
+                        })
+                    }
+                    _ => return Err(format!("unknown control {op}")),
+                }
+            }
+        }
+        let cursor_only = matches!(arg(0)?, "pick" | "pickrf" | "clear");
+        let primary = self.active;
+        if let Some(compare) = self
+            .comparison
+            .filter(|c| c.tab != primary && c.tab < self.plots.len())
+        {
+            if compare.linked {
+                let p = &self.plots[primary];
+                if let Some(k) = crate::analysis::compatible_units(
+                    &p.data.unit,
+                    &self.plots[compare.tab].data.unit,
+                ) {
+                    let range = p.range.map(|x| x * k);
+                    let cursors = p.cursors.map(|x| x.map(|v| v * k));
+                    self.plots[compare.tab].range = range;
+                    self.plots[compare.tab].cursors = cursors;
+                }
+            }
+            writeln!(out, "comparecanvas {:.0} {:.0}", self.width, self.height).unwrap();
+            self.active = compare.tab;
+            if cursor_only {
+                self.cursors(out)
+            } else {
+                self.draw(out)
+            }
+            self.active = primary;
+        } else {
+            writeln!(out, "closecompare").unwrap();
+        }
+        writeln!(out, "set ::target .pane.chart").unwrap();
+        if cursor_only {
+            self.cursors(out)
+        } else {
+            self.draw(out)
+        }
+        writeln!(out, "incr ::frameCount").unwrap();
+        Ok(())
+    }
+}
+
+pub fn run(paths: Vec<PathBuf>) -> Result<(), String> {
+    let mut viewer = Viewer {
+        plots: vec![],
+        active: 0,
+        width: 800.,
+        height: 600.,
+        comparison: None,
+        snap: false,
+    };
+    for path in paths {
+        viewer.open(&path)?;
+    }
+    if viewer.plots.is_empty() {
+        viewer.plots.push(Plot::new(crate::demo::dataset(), None));
+    }
+    let mut script = tempfile::Builder::new()
+        .suffix(".tcl")
+        .tempfile()
+        .map_err(|e| e.to_string())?;
+    script
+        .write_all(include_bytes!("x11.tcl"))
+        .map_err(|e| e.to_string())?;
+    script.flush().map_err(|e| e.to_string())?;
+    let wish = std::env::var_os("WAVEVIEW_WISH").unwrap_or_else(|| "wish".into());
+    let mut child = Command::new(&wish)
+        .arg(script.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("无法启动 Tk ({wish:?}): {e}"))?;
+    let mut input = BufWriter::new(child.stdin.take().unwrap());
+    let mut response = String::new();
+    for line in BufReader::new(child.stdout.take().unwrap()).lines() {
+        let line = line.map_err(|e| e.to_string())?;
+        let Some(args) = line.split('\t').map(decode).collect::<Option<Vec<_>>>() else {
+            continue;
+        };
+        response.clear();
+        if let Err(err) = viewer.event(&args, &mut response) {
+            writeln!(response, "set ::status {}", text(&err)).unwrap();
+        }
+        if input
+            .write_all(response.as_bytes())
+            .and_then(|_| input.flush())
+            .is_err()
+        {
+            break;
+        }
+    }
+    drop(input);
+    let status = child.wait().map_err(|e| e.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("图形会话退出 ({status})"))
+    }
+}

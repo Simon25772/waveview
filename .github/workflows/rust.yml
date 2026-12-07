@@ -1,0 +1,48 @@
+name: Rust desktop and waveform compatibility
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'native/**'
+      - 'tests/reference/**'
+      - '.github/workflows/rust.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Linux desktop libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libwayland-dev libx11-dev tcl8.6 tk8.6 xvfb
+      - name: macOS Tcl
+        if: runner.os == 'macOS'
+        run: |
+          brew list tcl-tk >/dev/null || brew install tcl-tk
+          echo "WAVEVIEW_TCL_LIBRARY=$(find -L "$(brew --prefix tcl-tk)/lib" -maxdepth 1 -name 'libtcl[89]*.dylib' ! -name '*tk*' | head -1)" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        if: runner.os == 'Windows'
+        with:
+          python-version: '3.12'
+      - name: Windows Tcl
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "WAVEVIEW_TCL_LIBRARY=$env:pythonLocation\DLLs\tcl86t.dll" >> $env:GITHUB_ENV
+          "TCL_LIBRARY=$env:pythonLocation\tcl\tcl8.6" >> $env:GITHUB_ENV
+      - name: Linux Tcl
+        if: runner.os == 'Linux'
+        run: echo "WAVEVIEW_TCL_LIBRARY=/usr/lib/x86_64-linux-gnu/libtcl8.6.so" >> "$GITHUB_ENV"
+      - name: Run native and ACE regressions
+        run: cargo test --locked --release --manifest-path native/Cargo.toml
+      - name: Build native application
+        run: cargo build --locked --release --manifest-path native/Cargo.toml
+      - name: Exercise Linux GUI on X11
+        if: runner.os == 'Linux'
+        run: xvfb-run -a wish native/tests/x11_smoke.tcl "$PWD/native/target/release/waveview-rust" "$PWD/tests/reference" "$RUNNER_TEMP"

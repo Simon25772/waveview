@@ -1,0 +1,739 @@
+mod browser;
+mod chart;
+mod dialogs;
+mod model;
+mod rf;
+mod views;
+
+use self::{
+    chart::Chart,
+    model::{axis, demo, load_file, load_session, Page, Run},
+};
+use crate::{
+    io::Values,
+    measurements,
+    session::{self, Comparison, Session, Tab},
+    tools::{self, Transform},
+};
+use eframe::egui::{self, FontData, FontDefinitions, FontFamily, Key, RichText};
+use std::{
+    path::PathBuf,
+    sync::{mpsc, Arc},
+    time::Instant,
+};
+
+enum Job {
+    Transform(Arc<Run>, usize, Transform),
+    File(PathBuf),
+    Session(PathBuf),
+    Reload(Arc<Run>, Tab),
+    Save(PathBuf, Session),
+    Portable(PathBuf, Vec<(Arc<Run>, crate::io::LegacyView)>, usize),
+    Export(PathBuf, Arc<Run>, Vec<usize>, bool),
+    Svg(PathBuf, Page),
+    Measure(Arc<Run>, usize, [f64; 2], Option<f64>),
+}
+enum Event {
+    Added(Vec<Page>, String),
+    Restored(usize, Vec<Page>, Option<Comparison>, String),
+    Refreshed(Arc<Run>, Page),
+    Message(String),
+    Measured(Measurement),
+}
+struct Measurement {
+    run: Arc<Run>,
+    index: usize,
+    range: [f64; 2],
+    threshold: String,
+    report: measurements::Report,
+}
+
+fn process(job: Job) -> Result<Event, String> {
+    match job {
+        Job::File(path) => {
+            let t = Instant::now();
+            let pages = load_file(&path)?.into_iter().map(Page::new).collect();
+            Ok(Event::Added(
+                pages,
+                format!("{} · {:.2} s", path.display(), t.elapsed().as_secs_f64()),
+            ))
+        }
+        Job::Session(path) => {
+            let (active, pages, comparison) = load_session(&path)?;
+            Ok(Event::Restored(
+                active,
+                pages,
+                comparison,
+                if path
+                    .extension()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("sx"))
+                {
+                    "SX 已导入；原版面板按页显示，注释和样式未恢复".into()
+                } else {
+                    "已打开会话".into()
+                },
+            ))
+        }
+        Job::Reload(previous, t) => {
+            let mut state = Session {
+                version: 1,
+                comparison: None,
+                active: 0,
+                tabs: vec![t.clone()],
+            };
+            let data = state.materialize()?.pop().ok_or("源文件没有数据")?;
+            let run = Run::shared(data, t.source.clone(), t.derivation.clone());
+            Ok(Event::Refreshed(previous, Page::restore(run, &t)))
+        }
+        Job::Transform(base, i, op) => {
+            let mut provenance =
+                base.derivation
+                    .clone()
+                    .unwrap_or_else(|| crate::session::Derivation {
+                        plot: base.data.name.clone(),
+                        steps: vec![],
+                    });
+            let eye = matches!(op, Transform::Eye(_));
+            let output = tools::transform(&base.data, i, op.clone())?;
+            provenance.steps.push(crate::session::Step {
+                signal: base.data.signals[i].name.clone(),
+                op,
+            });
+            let mut page = Page::new(Run::shared(
+                Arc::new(output),
+                base.source.clone(),
+                Some(provenance),
+            ));
+            if eye {
+                page.shown = (0..page.run.data.signals.len()).collect();
+                page.overlay = true;
+            }
+            Ok(Event::Added(vec![page], String::new()))
+        }
+        Job::Portable(path, pages, active) => {
+            let runs = pages
+                .iter()
+                .map(|(run, view)| (run.data.as_ref(), view.clone()))
+                .collect::<Vec<_>>();
+            crate::io::write_portable_session(&path, &runs, active)?;
+            Ok(Event::Message(format!("已保存 {}", path.display())))
+        }
+        Job::Save(path, s) => {
+            s.write(&path)?;
+            Ok(Event::Message(format!("已保存 {}", path.display())))
+        }
+        Job::Svg(path, page) => {
+            if let Some(rf) = &page.rf {
+                crate::export::svg_rf(&path, &page.run.data, rf, page.range, page.cursors)?;
+            } else {
+                crate::export::svg_view(
+                    &path,
+                    &page.run.data,
+                    &page.shown,
+                    page.range,
+                    page.cursors,
+                    page.overlay,
+                    page.log_x,
+                    page.radix,
+                )?;
+            }
+            Ok(Event::Message(format!("已导出 {}", path.display())))
+        }
+        Job::Export(path, run, ids, mat) => {
+            if mat {
+                session::atomic_write(&path, |out| crate::io::write_mat(out, &run.data, &ids))?;
+            } else {
+                session::export_csv(&path, &run.data, &ids)?;
+            }
+            Ok(Event::Message(format!("已导出 {}", path.display())))
+        }
+        Job::Measure(run, index, range, threshold) => {
+            let report = measurements::measure(&run.data.signals[index], range, threshold)?;
+            Ok(Event::Measured(Measurement {
+                run,
+                index,
+                range,
+                threshold: threshold.map(|x| x.to_string()).unwrap_or_default(),
+                report,
+            }))
+        }
+    }
+}
+
+fn system_fonts(ctx: &egui::Context) {
+    let paths = [
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "/System/Library/Fonts/STHeiti Light.ttc",
+        "C:/Windows/Fonts/msyh.ttc",
+        "C:/Windows/Fonts/simsun.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/google-noto/NotoSansSC-Regular.otf",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        "/usr/share/fonts/wqy-zenhei/wqy-zenhei.ttc",
+    ];
+    if let Some(data) = paths.iter().find_map(|p| std::fs::read(p).ok()) {
+        let mut fonts = FontDefinitions::default();
+        fonts
+            .font_data
+            .insert("CJK".into(), FontData::from_owned(data).into());
+        for f in [FontFamily::Proportional, FontFamily::Monospace] {
+            fonts.families.entry(f).or_default().push("CJK".into());
+        }
+        ctx.set_fonts(fonts);
+    }
+}
+
+struct App {
+    pages: Vec<Page>,
+    active: usize,
+    chart: Chart,
+    peer_chart: Chart,
+    comparison: Option<Comparison>,
+    tx: mpsc::Sender<Job>,
+    rx: mpsc::Receiver<Result<Event, String>>,
+    pending: usize,
+    search: String,
+    highlighted: std::collections::BTreeSet<usize>,
+    anchor: Option<usize>,
+    export_dialog: Option<&'static str>,
+    scope: Option<usize>,
+    filtered: Vec<usize>,
+    refresh_filter: bool,
+    status: String,
+    table: bool,
+    eye_editor: Option<String>,
+    rf_editor: Option<session::RfView>,
+    equation: Option<String>,
+    range_editor: Option<[String; 2]>,
+    measure: Option<Measurement>,
+}
+
+impl App {
+    fn new(ctx: &egui::Context, paths: Vec<PathBuf>) -> Self {
+        system_fonts(ctx);
+
+        let (tx, jobs) = mpsc::channel();
+        let (output, rx) = mpsc::channel();
+        let repaint = ctx.clone();
+        std::thread::spawn(move || {
+            while let Ok(job) = jobs.recv() {
+                let result = process(job);
+                if output.send(result).is_err() {
+                    break;
+                }
+                repaint.request_repaint();
+            }
+        });
+        let mut app = Self {
+            pages: vec![Page::new(demo())],
+            active: 0,
+            chart: Chart::default(),
+            peer_chart: Chart::default(),
+            comparison: None,
+            tx,
+            rx,
+            pending: 0,
+            search: String::new(),
+            highlighted: [0].into_iter().collect(),
+            anchor: Some(0),
+            export_dialog: None,
+            scope: None,
+            filtered: vec![],
+            refresh_filter: true,
+            status: String::new(),
+            table: false,
+            eye_editor: None,
+            rf_editor: None,
+            equation: None,
+            range_editor: None,
+            measure: None,
+        };
+        for path in paths {
+            app.open(path);
+        }
+        app
+    }
+    fn send(&mut self, job: Job) {
+        if self.tx.send(job).is_ok() {
+            self.pending += 1;
+        } else {
+            self.status = "数据读取线程已停止".into();
+        }
+    }
+    fn open(&mut self, path: PathBuf) {
+        if session::is_session(&path) {
+            self.send(Job::Session(path));
+        } else {
+            self.send(Job::File(path));
+        }
+    }
+    fn file_dialog(&mut self) {
+        if let Some(paths) = rfd::FileDialog::new()
+            .set_title("打开波形或 Rust 会话")
+            .pick_files()
+        {
+            for p in paths {
+                self.open(p)
+            }
+        }
+    }
+    fn select_page(&mut self, n: usize) {
+        if self.comparison.is_some_and(|c| c.tab == n) {
+            self.comparison = Some(Comparison {
+                tab: self.active,
+                linked: self.comparison.unwrap().linked,
+            });
+            self.peer_chart.reset();
+        }
+        self.active = n;
+        self.highlighted = self.pages[n].highlight.into_iter().collect();
+        self.anchor = self.pages[n].highlight;
+        self.chart.reset();
+        self.scope = None;
+        self.search.clear();
+        self.refresh_filter = true;
+        self.range_editor = None;
+        self.eye_editor = None;
+        self.rf_editor = None;
+        self.equation = None;
+    }
+    fn save(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("波形视图", &["wvr"])
+            .set_file_name("workspace.wvr")
+            .save_file()
+        {
+            let s = Session {
+                version: 1,
+                active: self.active,
+                comparison: self.comparison,
+                tabs: self.pages.iter().map(Page::describe).collect(),
+            };
+            self.send(Job::Save(path, s));
+        }
+    }
+    fn save_export(&mut self, kind: &str, path: PathBuf) {
+        if let Err(e) = session::check_destination(
+            &path,
+            self.pages.iter().filter_map(|p| p.run.source.as_deref()),
+        ) {
+            self.status = e;
+            return;
+        }
+        if kind == "wvs" {
+            let pages = self
+                .pages
+                .iter()
+                .map(|p| {
+                    (
+                        p.run.clone(),
+                        crate::io::LegacyView {
+                            left: p.range[0],
+                            right: p.range[1],
+                            cursors: p.cursors,
+                            selected: p.shown.clone(),
+                            rf: p.rf.clone(),
+                            log: p.log_x,
+                            radix: Some(p.radix.label().into()),
+                        },
+                    )
+                })
+                .collect();
+            self.send(Job::Portable(path, pages, self.active));
+            return;
+        }
+        let page = &self.pages[self.active];
+        let job = if kind == "svg" {
+            Job::Svg(path, page.clone())
+        } else {
+            Job::Export(path, page.run.clone(), page.shown.clone(), kind == "mat")
+        };
+        self.send(job);
+    }
+    fn choose_export(&mut self, kind: &str) {
+        if kind != "wvs" && self.pages[self.active].shown.is_empty() {
+            self.status = "请选择待导出的信号".into();
+            return;
+        }
+        let name = match kind {
+            "svg" => "waveform.svg",
+            "mat" => "samples.mat",
+            "wvs" => "workspace.wvs",
+            _ => "samples.csv",
+        };
+        if let Some(path) = rfd::FileDialog::new()
+            .set_file_name(name)
+            .add_filter(kind, &[kind])
+            .save_file()
+        {
+            self.save_export(kind, path);
+        }
+    }
+    fn reload(&mut self) {
+        let page = &self.pages[self.active];
+        if page.run.source.is_some() {
+            self.send(Job::Reload(page.run.clone(), page.describe()));
+        }
+    }
+    fn transform(&mut self, op: Transform) {
+        let page = &self.pages[self.active];
+        if let Some(i) = page.highlight {
+            self.send(Job::Transform(page.run.clone(), i, op));
+        }
+    }
+    fn measure(&mut self) {
+        let p = &self.pages[self.active];
+        if let Some(i) = p.highlight {
+            let range = if let [Some(a), Some(b)] = p.cursors {
+                [a.min(b), a.max(b)]
+            } else {
+                p.range
+            };
+            self.send(Job::Measure(p.run.clone(), i, range, None));
+        }
+    }
+    fn completed(&mut self) {
+        while let Ok(result) = self.rx.try_recv() {
+            self.pending = self.pending.saturating_sub(1);
+            match result {
+                Ok(Event::Added(mut d, message)) => {
+                    if !d.is_empty() {
+                        let idx = self.pages.len();
+                        self.pages.append(&mut d);
+                        self.select_page(idx);
+                    }
+                    self.status = message;
+                }
+                Ok(Event::Restored(active, pages, comparison, notice)) => {
+                    self.comparison = None;
+                    self.pages = pages;
+                    self.select_page(active);
+                    self.comparison = comparison;
+                    self.peer_chart.reset();
+                    self.status = notice;
+                }
+                Ok(Event::Refreshed(old, p)) => {
+                    if let Some(i) = self.pages.iter().position(|p| Arc::ptr_eq(&p.run, &old)) {
+                        self.pages[i] = p;
+                        if self.active == i {
+                            self.select_page(i);
+                        }
+                        self.status = "已重新载入".into();
+                    }
+                }
+                Ok(Event::Message(message)) => self.status = message,
+                Ok(Event::Measured(result)) => self.measure = Some(result),
+                Err(e) => self.status = e,
+            }
+        }
+    }
+    fn menu(&mut self, ctx: &egui::Context) {
+        let keys = ctx.input(|i| {
+            (
+                i.modifiers.command && i.key_pressed(Key::O),
+                i.modifiers.command && i.key_pressed(Key::S),
+                i.modifiers.command && i.key_pressed(Key::R),
+                i.modifiers.command && i.key_pressed(Key::Z),
+                i.modifiers.shift,
+                i.key_pressed(Key::F),
+                i.modifiers.command && i.key_pressed(Key::M),
+            )
+        });
+        if keys.0 {
+            self.file_dialog();
+        }
+        if keys.1 {
+            self.export_dialog = Some("wvs");
+        }
+        if keys.2 {
+            self.reload();
+        }
+        if !ctx.wants_keyboard_input() {
+            if keys.6 {
+                self.measure();
+            }
+            if keys.3 {
+                self.pages[self.active].step_history(!keys.4);
+            }
+            if keys.5 {
+                let p = &mut self.pages[self.active];
+                p.fit();
+            }
+        }
+        egui::TopBottomPanel::top("commands").show(ctx, |ui| {
+            egui::menu::bar(ui, |ui| {
+                ui.menu_button("文件", |ui| {
+                    if ui.button("打开波形或会话…").clicked() {
+                        ui.close_menu();
+                        self.file_dialog();
+                    }
+                    if ui.button("保存自包含工作区…").clicked() {
+                        ui.close_menu();
+                        self.export_dialog = Some("wvs");
+                    }
+                    if ui.button("保存视图会话…").clicked() {
+                        ui.close_menu();
+                        self.save();
+                    }
+                    if ui
+                        .add_enabled(
+                            self.pages[self.active].run.source.is_some(),
+                            egui::Button::new("重新载入源文件"),
+                        )
+                        .clicked()
+                    {
+                        ui.close_menu();
+                        self.reload();
+                    }
+                    if ui.button("导出波形图 SVG…").clicked() {
+                        ui.close_menu();
+                        self.export_dialog = Some("svg");
+                    }
+                    if ui.button("导出 MATLAB 数据…").clicked() {
+                        ui.close_menu();
+                        self.export_dialog = Some("mat");
+                    }
+                    if ui.button("导出所绘信号 CSV…").clicked() {
+                        ui.close_menu();
+                        self.export_dialog = Some("csv");
+                    }
+                    if ui
+                        .add_enabled(self.pages.len() > 1, egui::Button::new("关闭当前数据集"))
+                        .clicked()
+                    {
+                        ui.close_menu();
+                        let closing = self.active;
+                        self.comparison = self.comparison.and_then(|mut c| {
+                            if c.tab == closing {
+                                return None;
+                            }
+                            if c.tab > closing {
+                                c.tab -= 1;
+                            }
+                            Some(c)
+                        });
+                        self.pages.remove(closing);
+                        if self
+                            .comparison
+                            .is_some_and(|c| c.tab == closing.min(self.pages.len() - 1))
+                        {
+                            self.comparison = None;
+                        }
+                        self.select_page(self.active.min(self.pages.len() - 1));
+                    }
+                });
+                ui.menu_button("视图", |ui| {
+                    if ui.button("复制当前视图").clicked() {
+                        self.pages.push(self.pages[self.active].clone());
+                        self.select_page(self.pages.len() - 1);
+                        ui.close_menu();
+                    }
+                    if ui
+                        .button(if self.comparison.is_some() {
+                            "关闭分屏对比"
+                        } else {
+                            "分屏对比…"
+                        })
+                        .clicked()
+                    {
+                        if self.comparison.is_some() {
+                            self.comparison = None;
+                        } else {
+                            if self.pages.len() == 1 {
+                                self.pages.push(self.pages[self.active].clone());
+                            }
+                            self.comparison = Some(Comparison {
+                                tab: if self.active == 0 { 1 } else { self.active - 1 },
+                                linked: true,
+                            });
+                            self.peer_chart.reset();
+                        }
+                        ui.close_menu();
+                    }
+                    if ui.button("数据表").clicked() {
+                        self.table = true;
+                        ui.close_menu();
+                    }
+                    let page = &mut self.pages[self.active];
+                    let mut log = page.log_x;
+                    if ui
+                        .add_enabled(
+                            page.range[0] > 0. || page.run.positive.is_some(),
+                            egui::Checkbox::new(&mut log, "对数横轴"),
+                        )
+                        .changed()
+                    {
+                        page.set_log(log);
+                    }
+                    ui.menu_button("总线进制", |ui| {
+                        for (label, radix) in [
+                            ("二进制", session::Radix::Binary),
+                            ("八进制", session::Radix::Octal),
+                            ("十六进制", session::Radix::Hex),
+                            ("无符号十进制", session::Radix::Unsigned),
+                            ("有符号十进制", session::Radix::Signed),
+                        ] {
+                            if ui.selectable_value(&mut page.radix, radix, label).clicked() {
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                    if ui.button("设置横轴范围…").clicked() {
+                        self.range_editor =
+                            Some(self.pages[self.active].range.map(|x| x.to_string()));
+                        ui.close_menu();
+                    }
+                    if ui.button("撤销缩放或平移").clicked() {
+                        self.pages[self.active].step_history(true);
+                        ui.close_menu();
+                    }
+                    if ui.button("重做缩放或平移").clicked() {
+                        self.pages[self.active].step_history(false);
+                        ui.close_menu();
+                    }
+                });
+                ui.menu_button("分析", |ui| {
+                    if ui.button("区间测量…").clicked() {
+                        ui.close_menu();
+                        self.measure();
+                    }
+                    for (label, mode) in [
+                        ("极坐标图…", session::RfMode::Polar),
+                        ("Smith 图…", session::RfMode::Smith),
+                    ] {
+                        if ui.button(label).clicked() {
+                            ui.close_menu();
+                            self.configure_rf(mode);
+                        }
+                    }
+                    if ui.button("表达式计算器…").clicked() {
+                        self.equation = Some(String::new());
+                        ui.close_menu();
+                    }
+                    for (label, op) in [
+                        ("FFT 频谱", Transform::Fft),
+                        ("直方图（64 箱）", Transform::Histogram(64)),
+                        ("导数", Transform::Derivative),
+                        ("积分", Transform::Integral),
+                    ] {
+                        if ui.button(label).clicked() {
+                            ui.close_menu();
+                            self.transform(op);
+                        }
+                    }
+                    if ui.button("眼图…").clicked() {
+                        let p = &self.pages[self.active];
+                        self.eye_editor = Some(((p.range[1] - p.range[0]) / 16.).to_string());
+                        ui.close_menu();
+                    }
+                });
+            });
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("打开…").clicked() {
+                    self.file_dialog();
+                }
+                let p = &mut self.pages[self.active];
+                if ui.button("适合窗口").clicked() {
+                    p.fit();
+                }
+
+                if ui.button("放大").clicked() {
+                    p.zoom(0.5, 0.5);
+                }
+                if ui.button("缩小").clicked() {
+                    p.zoom(0.5, 2.);
+                }
+                ui.add_enabled(p.rf.is_none(), egui::Checkbox::new(&mut p.overlay, "叠加"));
+                ui.separator();
+                ui.label("游标");
+                ui.selectable_value(&mut self.chart.marker, 0, "A");
+                ui.selectable_value(&mut self.chart.marker, 1, "B");
+                ui.checkbox(&mut self.chart.snap, "吸附");
+                if ui.button("清除").clicked() {
+                    p.cursors = [None, None];
+                }
+                ui.separator();
+                if ui.button("数据表").clicked() {
+                    self.table = true;
+                }
+                if ui.button("测量").clicked() {
+                    self.measure();
+                }
+            });
+        });
+    }
+}
+
+impl App {
+    fn show(&mut self, ctx: &egui::Context) {
+        self.completed();
+        for f in ctx.input(|i| i.raw.dropped_files.clone()) {
+            if let Some(path) = f.path {
+                self.open(path);
+            }
+        }
+        self.menu(ctx);
+        egui::TopBottomPanel::bottom("readout").show(ctx, |ui| {
+            let p = &self.pages[self.active];
+            ui.horizontal_wrapped(|ui| {
+                for (i, x) in p.cursors.iter().enumerate() {
+                    ui.label(format!(
+                        "{}  {}",
+                        ["A", "B"][i],
+                        x.map_or_else(|| "—".into(), |x| axis(x, &p.run.data.unit))
+                    ));
+                }
+                if let [Some(a), Some(b)] = p.cursors {
+                    ui.strong(format!("ΔX  {}", axis(b - a, &p.run.data.unit)));
+                }
+                ui.separator();
+                if self.pending > 0 {
+                    ui.spinner();
+                    ui.label(format!("处理中 ({})", self.pending));
+                } else {
+                    ui.label(
+                        RichText::new(&self.status)
+                            .small()
+                            .color(ui.visuals().weak_text_color()),
+                    );
+                }
+            });
+        });
+        self.tree(ctx);
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ctx, |ui| {
+                self.show_charts(ui);
+            });
+        self.dialogs(ctx);
+        self.rf_dialog(ctx);
+    }
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.show(ctx);
+        if let Some(kind) = self.export_dialog.take() {
+            self.choose_export(kind);
+        }
+    }
+}
+
+pub fn run(paths: Vec<PathBuf>) -> Result<(), String> {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1140., 720.])
+            .with_min_inner_size([660., 390.]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Waveform Studio · Rust",
+        options,
+        Box::new(move |cc| Ok(Box::new(App::new(&cc.egui_ctx, paths)))),
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests;
