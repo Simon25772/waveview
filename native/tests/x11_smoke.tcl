@@ -57,7 +57,7 @@ set result [catch {
         }
         set initialTrace [primaryTrace]
     }
-    remote {
+    remote {apply {{} {
         set tickBoxes {}
         foreach item [.pane.chart find withtag wave] {
             if {[.pane.chart type $item] eq "text" && [.pane.chart itemcget $item -fill] eq "#bacad5"} {
@@ -70,7 +70,7 @@ set result [catch {
             if {[lindex $box 0] <= $prev} {error "Overlapping time-axis labels: $tickBoxes"}
             set prev [lindex $box 2]
         }
-    }
+    }}}
     command zoom 425 0.5
     if {[remote {expr {$initialTrace eq [primaryTrace]}}]} {error "Zoom left waveform pixels unchanged"}
     set zoomed [remote {primaryTrace}]
