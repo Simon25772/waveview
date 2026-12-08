@@ -1,6 +1,6 @@
 use super::*;
 pub(super) struct Draft {
-    plot: usize,
+    pub(super) plot: usize,
     signal: usize,
     edit: crate::pwl::Editor,
 }

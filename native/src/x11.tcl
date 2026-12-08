@@ -457,6 +457,7 @@ pack .pane.left.tree -in .pane.left.treeFrame -expand 1 -fill both
 pack .pane.left.treeFrame -fill x
 bind .pane.left.tree <<TreeviewOpen>> browserOpenBranch
 bind .pane.left.tree <<TreeviewSelect>> browserSelected
+bind .pane.left.tree <ButtonPress-3> {browserFileMenu %W %x %y %X %Y; break}
 ttk::label .pane.left.signalLabel -text {信号列表}
 pack .pane.left.signalLabel -anchor w
 ttk::entry .pane.left.filter -textvariable filter

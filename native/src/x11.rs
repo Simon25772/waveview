@@ -67,10 +67,14 @@ struct Viewport {
 }
 
 struct Plot {
-    hierarchy: crate::browser::Hierarchy,
+    browser_id: u64,
+    source_id: u64,
+    file_title: Option<String>,
+    hierarchy: Arc<crate::browser::Hierarchy>,
     scope: usize,
     data: Arc<Dataset>,
     path: Option<PathBuf>,
+    stamp: Option<crate::browser::FileStamp>,
     derivation: Option<Derivation>,
     index: Vec<Option<TraceIndex>>,
     shown: Vec<usize>,
@@ -104,11 +108,30 @@ impl Plot {
         } else {
             [min, min + 1.]
         };
+        let hierarchy = Arc::new(crate::browser::Hierarchy::new(&data.signals));
+        let stamp = path.as_deref().and_then(crate::browser::FileStamp::read);
+        Self::new_view(data, path, stamp, hierarchy, full)
+    }
+
+    fn new_view(
+        data: Arc<Dataset>,
+        path: Option<PathBuf>,
+        stamp: Option<crate::browser::FileStamp>,
+        hierarchy: Arc<crate::browser::Hierarchy>,
+        full: [f64; 2],
+    ) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
         let len = data.signals.len();
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         Self {
-            hierarchy: crate::browser::Hierarchy::new(&data.signals),
+            browser_id: id,
+            source_id: id,
+            file_title: None,
+            hierarchy,
             scope: 0,
             data,
+            stamp,
             path,
             derivation: None,
             index: (0..len).map(|_| None).collect(),
@@ -305,6 +328,9 @@ fn rf_cursors(
 
 struct Viewer {
     plots: Vec<Plot>,
+    show_file_titles: bool,
+    directories: crate::browser::DirectoryIndex,
+    startup_demo: Option<u64>,
     active: usize,
     width: f64,
     height: f64,
@@ -317,8 +343,10 @@ impl Viewer {
         if session::is_session(path) {
             let (state, datasets) = session::open(path)?;
             let mut plots = Vec::with_capacity(datasets.len());
+            let mut roots = std::collections::HashMap::new();
             for (tab, ds) in state.tabs.into_iter().zip(datasets) {
                 let mut p = Plot::new(ds, tab.source);
+                p.source_id = *roots.entry(Arc::as_ptr(&p.data)).or_insert(p.source_id);
                 p.shown = tab
                     .shown
                     .iter()
@@ -373,17 +401,75 @@ impl Viewer {
         self.plots.push(plot);
         Ok(())
     }
-    fn lists(&self, out: &mut String) {
+    pub(super) fn file_rows(&mut self, out: &mut String) {
+        if self.plots.is_empty() {
+            out.push_str("emptybrowser\n");
+            return;
+        }
         let p = &self.plots[self.active];
-        let files = crate::browser::file_labels(
-            self.plots
-                .iter()
-                .map(|p| (p.path.as_deref(), p.data.name.as_str())),
-        )
-        .iter()
-        .map(|name| text(name))
-        .collect::<Vec<_>>()
-        .join(" ");
+        // Several chart pages may now reference one browser dataset. Keep its
+        // original position, and direct gestures on its row to the active page.
+        let mut rows = std::collections::BTreeMap::new();
+        for (i, plot) in self.plots.iter().enumerate() {
+            rows.entry(plot.source_id).or_insert(i);
+        }
+        rows.insert(p.source_id, self.active);
+        let labels = self.directories.file_labels(rows.values().map(|&i| {
+            let p = &self.plots[i];
+            (p.path.as_deref(), p.data.name.as_str())
+        }));
+        let labels: std::collections::HashMap<_, _> = rows.keys().copied().zip(labels).collect();
+        let files = self
+            .plots
+            .iter()
+            .map(|plot| {
+                let name = &labels[&plot.source_id];
+                if self.show_file_titles {
+                    text(&format!("{name} <{}>", plot.file_title()))
+                } else {
+                    text(name)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        let displayed_rows = rows
+            .values()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let roots = self
+            .plots
+            .iter()
+            .map(|p| p.browser_id.to_string())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut seen = std::collections::HashMap::new();
+        for &i in rows.values() {
+            let p = &self.plots[i];
+            if let Some(path) = &p.path {
+                seen.entry(path).or_insert(p.browser_id);
+            }
+        }
+        let sources = self
+            .plots
+            .iter()
+            .map(|p| {
+                p.path
+                    .as_ref()
+                    .map(|path| seen[path])
+                    .unwrap_or(0)
+                    .to_string()
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        writeln!(out, "setfiletitles {};setfiles [list {files}] {{{roots}}} {{{sources}}} {{{displayed_rows}}} {}", u8::from(self.show_file_titles), self.active).unwrap();
+    }
+    fn lists(&mut self, out: &mut String) {
+        self.file_rows(out);
+        if self.plots.is_empty() {
+            return;
+        }
+        let p = &self.plots[self.active];
         let names = p
             .data
             .signals
@@ -409,8 +495,7 @@ impl Viewer {
             .join(" ");
         writeln!(
             out,
-            "setfiles [list {files}] {};setnames [list {names}] [list {leaves}] {{{ids}}};set ::overlay {}",
-            self.active,
+            "setnames [list {names}] [list {leaves}] {{{ids}}};set ::overlay {}",
             u8::from(p.overlay)
         )
         .unwrap();
@@ -733,8 +818,16 @@ impl Viewer {
                 .ok_or("missing argument".to_owned())
         };
         let num = |i| arg(i)?.parse::<f64>().map_err(|e| e.to_string());
+        if self.plots.is_empty() && !matches!(arg(0)?, "ready" | "open" | "browse_file" | "draw") {
+            return Err("请先打开一个波形文件".into());
+        }
         match arg(0)? {
             "ready" => self.lists(out),
+            "file_action" => {
+                if !self.file_action(args, out)? {
+                    return Ok(());
+                }
+            }
             "console" => {
                 crate::ace::open_console_window(self.plots[self.active].path.as_deref())?;
             }
@@ -1259,6 +1352,10 @@ impl Viewer {
         if redraw == Redraw::None {
             return;
         }
+        if self.plots.is_empty() {
+            out.push_str("closecompare\nset ::target .pane.chart\nbeginframe {打开波形文件}\nendframe\n.pane.chart delete cursor\nshowstatus {请打开波形文件}\nincr ::frameCount\n");
+            return;
+        }
         let cursor_only = redraw == Redraw::Cursors;
         let primary = self.active;
         if let Some(compare) = self
@@ -1301,6 +1398,9 @@ impl Viewer {
 pub fn run(paths: Vec<PathBuf>) -> Result<(), String> {
     let mut viewer = Viewer {
         plots: vec![],
+        show_file_titles: false,
+        directories: Default::default(),
+        startup_demo: None,
         active: 0,
         width: 800.,
         height: 600.,
@@ -1313,6 +1413,7 @@ pub fn run(paths: Vec<PathBuf>) -> Result<(), String> {
     }
     if viewer.plots.is_empty() {
         viewer.plots.push(Plot::new(crate::demo::dataset(), None));
+        viewer.startup_demo = Some(viewer.plots[0].browser_id);
     }
     let mut script = tempfile::Builder::new()
         .suffix(".tcl")

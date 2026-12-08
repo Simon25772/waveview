@@ -14,6 +14,7 @@ pub struct Run {
     pub derivation: Option<session::Derivation>,
     pub indexes: Vec<TraceIndex>,
     pub source: Option<PathBuf>,
+    pub source_stamp: Option<crate::browser::FileStamp>,
     pub span: [f64; 2],
     pub positive: Option<[f64; 2]>,
     pub hierarchy: crate::browser::Hierarchy,
@@ -23,12 +24,14 @@ pub struct Run {
 
 impl Run {
     pub fn new(data: Dataset, source: Option<PathBuf>) -> Arc<Self> {
-        Self::shared(Arc::new(data), source, None)
+        let stamp = source.as_deref().and_then(crate::browser::FileStamp::read);
+        Self::shared(Arc::new(data), source, None, stamp)
     }
     pub fn shared(
         data: Arc<Dataset>,
         source: Option<PathBuf>,
         derivation: Option<session::Derivation>,
+        source_stamp: Option<crate::browser::FileStamp>,
     ) -> Arc<Self> {
         let mut lo = f64::INFINITY;
         let mut hi = f64::NEG_INFINITY;
@@ -65,6 +68,7 @@ impl Run {
             data,
             derivation,
             indexes,
+            source_stamp,
             source,
             span,
             positive: (first_positive < hi).then_some([first_positive, hi]),
@@ -269,17 +273,19 @@ pub fn demo() -> Arc<Run> {
 
 pub fn load_file(p: &Path) -> Result<Vec<Arc<Run>>, String> {
     let path = std::fs::canonicalize(p).map_err(|e| format!("{} · {e}", p.display()))?;
+    let stamp = crate::browser::FileStamp::read(&path);
     let datasets = io::load(&path).map_err(|e| format!("{} · {e}", p.display()))?;
     if datasets.is_empty() {
         return Err(format!("{} 没有波形", p.display()));
     }
     Ok(session::named_datasets(datasets)
         .into_iter()
-        .map(|d| Run::new(d, Some(path.clone())))
+        .map(|d| Run::shared(Arc::new(d), Some(path.clone()), None, stamp.clone()))
         .collect())
 }
 
 pub fn load_session(p: &Path) -> Result<(usize, Vec<Page>, Option<session::Comparison>), String> {
+    let started = std::time::SystemTime::now();
     let (state, data) = session::open(p)?;
     let mut indexed = HashMap::new();
     let mut pages = vec![];
@@ -287,7 +293,14 @@ pub fn load_session(p: &Path) -> Result<(usize, Vec<Page>, Option<session::Compa
         let key = Arc::as_ptr(&d) as usize;
         let run = indexed
             .entry(key)
-            .or_insert_with(|| Run::shared(d, tab.source.clone(), tab.derivation.clone()))
+            .or_insert_with(|| {
+                let stamp = tab.source.as_deref().and_then(|path| {
+                    // A session exposes its referenced source paths only after materialization.
+                    let stamp = crate::browser::FileStamp::read(path)?;
+                    (std::fs::metadata(path).ok()?.modified().ok()? < started).then_some(stamp)
+                });
+                Run::shared(d, tab.source.clone(), tab.derivation.clone(), stamp)
+            })
             .clone();
         pages.push(Page::restore(run, tab));
     }

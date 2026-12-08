@@ -4,7 +4,7 @@ Waveform Studio 是模拟与数字仿真波形查看器，可以浏览信号层�
 
 ## Rust 桌面版
 
-`native/` 包含 0.6.0-alpha.2 的 Rust 实现。桌面版使用 egui，Linux 的 SSH 会话使用 Tk 8.6 或更新版本通过 X11 显示。文件解析、视图索引、分析、导出和 ACE 回调均在 Rust 进程中执行。打开和运行波形无需 Python。带许可证的文件格式使用本机相应的厂商转换器。
+`native/` 包含 0.6.0-alpha.3 的 Rust 实现。桌面版使用 egui，Linux 的 SSH 会话使用 Tk 8.6 或更新版本通过 X11 显示。文件解析、视图索引、分析、导出和 ACE 回调均在 Rust 进程中执行。打开和运行波形无需 Python。带许可证的文件格式使用本机相应的厂商转换器。
 
 在仓库根目录构建并打开波形：
 
@@ -20,6 +20,9 @@ native/target/release/waveview-rust tests/reference/ramp.raw
 | 操作 | Rust 桌面和 FourStar X11 |
 | --- | --- |
 | 浏览 RAW / VCD | 文件根的信号列表为空。选择 RAW 的 `toplevel` 可见顶层模拟量。选择 VCD 的 `top` 等作用域列出该层的短名，绘图使用完整名称。 |
+| 文件右键菜单 | 在左上树右键一个文件，可用 `Update WDF` 重读该文件，或用 `Close Selected Files` 在清单中选出要关闭的文件。另有多个源文件时可用 `Update All WDF` 和 `Close All`。 |
+| 文件标题与路径 | `Show Title` / `Hide Title` 切换整棵树的标题显示，`Edit Title` 编辑所选源的显示标题。`Copy Label` 复制当前标签。`Directory/File Table` 将 `D0` 等目录编号及文件编号映射到完整路径，`WDF Properties` 显示文件属性。 |
+| 切换曲线来源 | `Set as Source of Plotted Signals` 在各绘图页按信号全名切换至右键文件。源文件里缺少的信号会从图上移除，其他同名信号保留原绘制顺序。 |
 | 添加波形 | 双击一行，或多选信号后拖入绘图区。拖动作用域只添加直属信号，拖动文件根添加整份数据。 |
 | 移动游标 | 焦点在波形上时按 `F` / `F9` 前进到下一采样点，`B` 后退到上一采样点。 |
 | 移动和缩放 | 左右方向键平移半个视窗。按住 `H` 横向拖动框选，`X` 重置缩放，`Ctrl+U` 撤销，`R` 重做。`Ctrl+T` 适配面板布局并保留横轴范围。 |
@@ -51,7 +54,7 @@ cargo test --release --locked --manifest-path native/Cargo.toml -- --ignored
 
 ## 下载 Rust 预发布版
 
-从 [Rust 0.6.0-alpha.2 发行页](https://github.com/Simon25772/waveview/releases/tag/v0.6.0-alpha.2) 选择平台。macOS 有 Apple 芯片和 Intel 两个包，解压后打开 `Waveform Studio Rust.app`。Windows x64 解压后运行 `waveview-rust.exe`。Linux x86-64 解压后进入目录执行 `./waveview-rust`。macOS 包使用 ad-hoc 签名。
+从 [Rust 0.6.0-alpha.3 发行页](https://github.com/Simon25772/waveview/releases/tag/v0.6.0-alpha.3) 选择平台。macOS 有 Apple 芯片和 Intel 两个包，解压后打开 `Waveform Studio Rust.app`。Windows x64 解压后运行 `waveview-rust.exe`。Linux x86-64 解压后进入目录执行 `./waveview-rust`。macOS 包使用 ad-hoc 签名。
 
 ## 下载和运行 v0.5.0
 

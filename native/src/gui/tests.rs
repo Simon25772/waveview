@@ -85,9 +85,21 @@ impl Driver {
             ..Default::default()
         };
         let out = self.context.run(input, |ctx| self.app.show(ctx));
+        for command in out.platform_output.commands {
+            if let egui::OutputCommand::CopyText(text) = command {
+                self.context
+                    .data_mut(|d| d.insert_temp(egui::Id::new("test_clipboard"), text));
+            }
+        }
         self.shapes = out.shapes;
     }
     fn label_position(&self, label: &str) -> Pos2 {
+        self.label_positions(label)
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| panic!("visible label missing: {label}"))
+    }
+    fn label_positions(&self, label: &str) -> Vec<Pos2> {
         fn search(shape: &Shape, label: &str) -> Option<Pos2> {
             match shape {
                 Shape::Text(t) if t.galley.text() == label => Some(t.pos + t.galley.size() * 0.5),
@@ -98,15 +110,18 @@ impl Driver {
         self.shapes
             .iter()
             .rev()
-            .find_map(|s| search(&s.shape, label))
-            .unwrap_or_else(|| panic!("visible label missing: {label}"))
+            .filter_map(|s| search(&s.shape, label))
+            .collect()
     }
     fn click(&mut self, label: &str) {
+        self.click_with(label, PointerButton::Primary);
+    }
+    fn click_with(&mut self, label: &str, which: PointerButton) {
         let at = self.label_position(label);
         let button = |pressed| Event::PointerButton {
             pos: at,
             pressed,
-            button: PointerButton::Primary,
+            button: which,
             modifiers: Modifiers::NONE,
         };
         self.frame(vec![Event::PointerMoved(at)]);
@@ -491,4 +506,240 @@ fn waveform_navigation_uses_b04_bindings_without_stealing_text_keys() {
     ]);
     assert!(ui.app.equation.as_deref().unwrap().ends_with('f'));
     assert_eq!(ui.app.pages[0].cursors, before);
+}
+
+#[test]
+fn file_popup_targets_clicked_root_updates_titles_and_closes_chosen_files() {
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/reference");
+    let context = egui::Context::default();
+    let app = App::new(
+        &context,
+        vec![fixtures.join("ramp.raw"), fixtures.join("bus.vcd")],
+    );
+    let mut ui = Driver {
+        context,
+        app,
+        shapes: vec![],
+        time: 0.,
+    };
+    ui.settle();
+    let active = ui.app.active;
+    let old_vcd = ui.app.pages[active].run.clone();
+    let raw_label = "D0:ramp.raw";
+    let vcd_label = "D0:bus.vcd";
+    ui.click_with(raw_label, PointerButton::Secondary);
+    assert_eq!(ui.app.active, active);
+    assert_eq!(ui.app.file_menu.inspected, Some(1));
+    ui.click("Show Title");
+    let title = format!("{raw_label} <Transient Analysis>");
+    let vcd_title = format!("{vcd_label} <N/A>");
+    ui.click_with(&title, PointerButton::Secondary);
+    ui.click("Copy Label");
+    assert_eq!(
+        ui.context
+            .data(|d| d.get_temp::<String>(egui::Id::new("test_clipboard")))
+            .as_deref(),
+        Some(title.as_str())
+    );
+    ui.click_with(&title, PointerButton::Secondary);
+    ui.click("WDF Properties");
+    ui.click("OK");
+    ui.click_with(&title, PointerButton::Secondary);
+    ui.click("Edit Title");
+    ui.click("Transient Analysis");
+    let keys = Modifiers {
+        command: true,
+        ..Default::default()
+    };
+    ui.frame_with_modifiers(
+        vec![Event::Key {
+            key: Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: keys,
+        }],
+        keys,
+    );
+    ui.frame(vec![Event::Text("corner".into())]);
+    ui.click("OK");
+    let edited = format!("{raw_label} <corner>");
+    ui.click_with(&edited, PointerButton::Secondary);
+    ui.click("Hide Title");
+    ui.click_with(raw_label, PointerButton::Secondary);
+    ui.click("Directory/File Table");
+    ui.click("OK");
+    let old_raw = ui.app.pages[1].run.clone();
+    ui.click_with(raw_label, PointerButton::Secondary);
+    ui.click("Update WDF");
+    ui.settle();
+    assert!(Arc::ptr_eq(&old_raw, &ui.app.pages[1].run));
+    assert!(Arc::ptr_eq(&old_vcd, &ui.app.pages[active].run));
+    ui.click_with(raw_label, PointerButton::Secondary);
+    ui.click("Update All WDF");
+    ui.settle();
+    assert!(Arc::ptr_eq(&old_vcd, &ui.app.pages[active].run));
+    ui.click_with(raw_label, PointerButton::Secondary);
+    ui.click("Close This File");
+    ui.label_position("Close waveform file ?");
+    ui.click("Cancel");
+    assert_eq!(ui.app.pages.len(), 3);
+    ui.click_with(raw_label, PointerButton::Secondary);
+    ui.click("Close All");
+    ui.label_position("Close all waveform files ?");
+    ui.click("Cancel");
+    ui.click_with(raw_label, PointerButton::Secondary);
+    ui.click("Close Selected Files");
+    ui.click(raw_label);
+    ui.click(vcd_label);
+    ui.click("OK");
+    assert_eq!(ui.app.pages.len(), 2);
+    assert_eq!(
+        ui.app.pages[1]
+            .run
+            .source
+            .as_ref()
+            .unwrap()
+            .file_name()
+            .unwrap(),
+        "ramp.raw"
+    );
+    ui.click_with(raw_label, PointerButton::Secondary);
+    ui.click("Close This File");
+    ui.click("OK");
+    assert!(ui.app.pages.is_empty());
+    ui.frame(vec![]);
+    ui.label_position("打开…");
+    ui.app.open(fixtures.join("bus.vcd"));
+    ui.settle();
+    assert_eq!(ui.app.pages.len(), 1);
+    ui.click_with(vcd_label, PointerButton::Secondary);
+    assert!(ui.label_positions("Update All WDF").is_empty());
+    assert!(ui.label_positions("Close All").is_empty());
+    ui.click("Show Title");
+    ui.label_position(&vcd_title);
+}
+
+#[test]
+fn file_popup_rebinds_every_plot_drops_missing_names_and_keeps_original_source() {
+    let temp = tempfile::tempdir().unwrap();
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/reference");
+    let source_a = temp.path().join("run-a.raw");
+    let source_b = temp.path().join("run-b.raw");
+    let raw = std::fs::read_to_string(fixtures.join("ramp.raw")).unwrap();
+    std::fs::write(&source_a, &raw).unwrap();
+    std::fs::write(&source_b, raw.replace("v(out)", "v(aux)")).unwrap();
+    let context = egui::Context::default();
+    let app = App::new(&context, vec![source_a.clone()]);
+    let mut ui = Driver {
+        context,
+        app,
+        shapes: vec![],
+        time: 0.,
+    };
+    ui.settle();
+    ui.click("波形");
+    ui.click("复制当前视图");
+    ui.app.pages[2].cursors = [Some(2e-9), None];
+    ui.app.open(source_b.clone());
+    ui.settle();
+    ui.app.select_page(1);
+    ui.frame(vec![]);
+    ui.click_with("D0:run-b.raw", PointerButton::Secondary);
+    ui.click("Set as Source of Plotted Signals");
+    assert_eq!(ui.label_positions("D0:run-b.raw").len(), 1);
+    ui.click("视图 2");
+    assert_eq!(ui.app.active, 2);
+    let b = source_b.canonicalize().unwrap();
+    for page in &ui.app.pages[1..=2] {
+        assert_eq!(page.run.source.as_ref(), Some(&b));
+        assert_eq!(page.describe().shown, ["v(in)"]);
+    }
+    assert_eq!(ui.app.pages[2].cursors, [Some(2e-9), None]);
+    let a = source_a.canonicalize().unwrap();
+    assert!(ui
+        .app
+        .pages
+        .iter()
+        .any(|page| page.run.source.as_ref() == Some(&a) && page.shown.is_empty()));
+}
+
+#[test]
+fn closing_file_before_its_update_finishes_does_not_reopen_it() {
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/reference");
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("ramp.raw");
+    let raw = std::fs::read_to_string(fixtures.join("ramp.raw")).unwrap();
+    std::fs::write(&path, &raw).unwrap();
+    let context = egui::Context::default();
+    let app = App::new(&context, vec![path.clone(), fixtures.join("bus.vcd")]);
+    let mut ui = Driver {
+        context,
+        app,
+        shapes: vec![],
+        time: 0.,
+    };
+    ui.settle();
+    let keep = ui.app.pages[ui.app.active].run.clone();
+    std::fs::write(path, format!("{raw}\n")).unwrap();
+    let (job_tx, job_rx) = mpsc::channel();
+    let (result_tx, result_rx) = mpsc::channel();
+    ui.app.tx = job_tx;
+    ui.app.rx = result_rx;
+    ui.click_with("D0:ramp.raw", PointerButton::Secondary);
+    ui.click("Update WDF");
+    let result = process(job_rx.try_recv().unwrap()).unwrap();
+    assert!(matches!(&result, super::Event::Refreshed(runs) if runs.len() == 1));
+    ui.click_with("D0:ramp.raw", PointerButton::Secondary);
+    ui.click("Close This File");
+    ui.click("OK");
+    result_tx.send(Ok(result)).unwrap();
+    ui.settle();
+    assert_eq!(ui.app.pages.len(), 2);
+    assert!(Arc::ptr_eq(&keep, &ui.app.pages[ui.app.active].run));
+    assert!(ui.label_positions("D0:ramp.raw").is_empty());
+}
+
+#[test]
+fn regenerated_file_prompts_and_updates_remaining_curves() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("target.raw");
+    let raw = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/reference/ramp.raw"),
+    )
+    .unwrap();
+    std::fs::write(&path, &raw).unwrap();
+    let context = egui::Context::default();
+    let app = App::new(&context, vec![path.clone()]);
+    let mut ui = Driver {
+        context,
+        app,
+        shapes: vec![],
+        time: 0.,
+    };
+    ui.settle();
+    let active = ui.app.active;
+    let old = ui.app.pages[active].run.clone();
+    let replacement = temp.path().join("new.raw");
+    std::fs::write(&replacement, raw.replace("v(out)", "v(aux)")).unwrap();
+    std::fs::rename(replacement, &path).unwrap();
+    let root = "D0:target.raw";
+    let confirm = format!(
+        "waveform file '{}' regenerated, reload new data ?",
+        path.canonicalize().unwrap().display()
+    );
+    ui.click_with(root, PointerButton::Secondary);
+    ui.click("Update WDF");
+    ui.settle();
+    ui.label_position(&confirm);
+    ui.click("Cancel");
+    assert!(Arc::ptr_eq(&ui.app.pages[active].run, &old));
+    ui.click_with(root, PointerButton::Secondary);
+    ui.click("Update WDF");
+    ui.settle();
+    ui.click("OK");
+    ui.settle();
+    assert!(!Arc::ptr_eq(&ui.app.pages[active].run, &old));
+    assert_eq!(ui.app.pages[active].describe().shown, ["v(in)"]);
+    assert!(ui.app.status.contains("some signals no longer available"));
 }

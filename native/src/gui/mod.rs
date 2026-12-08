@@ -1,6 +1,7 @@
 mod browser;
 mod chart;
 mod dialogs;
+mod file_menu;
 mod model;
 mod pwl;
 mod rf;
@@ -24,11 +25,14 @@ use std::{
     time::Instant,
 };
 
+type ReloadRequest = (Weak<Run>, Tab);
+
 enum Job {
     Transform(Weak<Run>, usize, Transform),
     File(PathBuf, bool),
     Session(PathBuf),
-    Reload(Weak<Run>, Tab),
+    CheckReload(Vec<ReloadRequest>),
+    Reload(Vec<ReloadRequest>),
     Save(PathBuf, Session),
     Portable(PathBuf, Vec<(Arc<Run>, crate::io::LegacyView)>, usize),
     Export(PathBuf, Arc<Run>, Vec<usize>, String),
@@ -38,7 +42,8 @@ enum Job {
 enum Event {
     Added(Vec<Page>, String),
     Restored(usize, Vec<Page>, Option<Comparison>, String),
-    Refreshed(Weak<Run>, Page),
+    Refreshed(Vec<(Weak<Run>, Arc<Run>)>),
+    ConfirmReload(Vec<ReloadRequest>, Vec<PathBuf>),
     Derived(Weak<Run>, Page),
     Discarded,
     Message(String),
@@ -88,19 +93,71 @@ fn process(job: Job) -> Result<Event, String> {
                 },
             ))
         }
-        Job::Reload(previous, t) => {
-            if previous.strong_count() == 0 {
+        Job::CheckReload(requests) => {
+            let mut checked = std::collections::HashMap::new();
+            let mut regenerated = vec![];
+            let requests = requests
+                .into_iter()
+                .filter(|(source, tab)| {
+                    let (Some(run), Some(path)) = (source.upgrade(), tab.source.as_ref()) else {
+                        return false;
+                    };
+                    let current = checked
+                        .entry(path.clone())
+                        .or_insert_with(|| crate::browser::FileStamp::read(path));
+                    if let Some((old, new)) = run.source_stamp.as_ref().zip(current.as_ref()) {
+                        // The RAW and VCD readers take all samples from this one file.
+                        // Project and simulator container formats may depend on sidecar files.
+                        if old == new
+                            && path.extension().is_some_and(|s| {
+                                s.eq_ignore_ascii_case("raw") || s.eq_ignore_ascii_case("vcd")
+                            })
+                        {
+                            return false;
+                        }
+                        if old.regenerated(new) && !regenerated.contains(path) {
+                            regenerated.push(path.clone());
+                        }
+                    }
+                    true
+                })
+                .collect();
+            if regenerated.is_empty() {
+                process(Job::Reload(requests))
+            } else {
+                Ok(Event::ConfirmReload(requests, regenerated))
+            }
+        }
+        Job::Reload(requests) => {
+            let (old, tabs): (Vec<_>, Vec<_>) = requests
+                .into_iter()
+                .filter(|(run, _)| run.strong_count() > 0)
+                .unzip();
+            if tabs.is_empty() {
                 return Ok(Event::Discarded);
             }
-            let mut state = Session {
-                version: 1,
-                comparison: None,
-                active: 0,
-                tabs: vec![t.clone()],
-            };
-            let data = state.materialize()?.pop().ok_or("源文件没有数据")?;
-            let run = Run::shared(data, t.source.clone(), t.derivation.clone());
-            Ok(Event::Refreshed(previous, Page::restore(run, &t)))
+            let mut stamps = std::collections::HashMap::new();
+            for path in tabs.iter().filter_map(|tab| tab.source.as_ref()) {
+                stamps
+                    .entry(path.clone())
+                    .or_insert_with(|| crate::browser::FileStamp::read(path));
+            }
+            let data = crate::browser::reload(&tabs)?;
+            let runs = old
+                .into_iter()
+                .zip(tabs)
+                .zip(data)
+                .map(|((old, tab), data)| {
+                    let stamp = tab
+                        .source
+                        .as_ref()
+                        .and_then(|p| stamps.get(p))
+                        .cloned()
+                        .flatten();
+                    (old, Run::shared(data, tab.source, tab.derivation, stamp))
+                })
+                .collect();
+            Ok(Event::Refreshed(runs))
         }
         Job::Transform(origin, i, op) => {
             let Some(base) = origin.upgrade() else {
@@ -123,6 +180,7 @@ fn process(job: Job) -> Result<Event, String> {
                 Arc::new(output),
                 base.source.clone(),
                 Some(provenance),
+                base.source_stamp.clone(),
             ));
             if eye {
                 page.shown = (0..page.run.data.signals.len()).collect();
@@ -211,6 +269,7 @@ fn system_fonts(ctx: &egui::Context) {
 struct App {
     pages: Vec<Page>,
     active: usize,
+    startup_demo: Weak<Run>,
     chart: Chart,
     peer_chart: Chart,
     browser_visible: bool,
@@ -225,6 +284,7 @@ struct App {
     export_dialog: Option<&'static str>,
     scope: Option<usize>,
     browser_tree: browser::BrowserTree,
+    file_menu: file_menu::FileMenu,
     filtered: Vec<usize>,
     refresh_filter: bool,
     status: String,
@@ -254,8 +314,10 @@ impl App {
                 repaint.request_repaint();
             }
         });
+        let example = demo();
         let mut app = Self {
-            pages: vec![Page::new(demo())],
+            startup_demo: Arc::downgrade(&example),
+            pages: vec![Page::new(example)],
             active: 0,
             chart: Chart::default(),
             peer_chart: Chart::default(),
@@ -271,6 +333,7 @@ impl App {
             export_dialog: None,
             scope: None,
             browser_tree: Default::default(),
+            file_menu: Default::default(),
             filtered: vec![],
             refresh_filter: true,
             status: String::new(),
@@ -324,6 +387,7 @@ impl App {
             self.peer_chart.reset();
         }
         self.active = n;
+        self.file_menu.inspected = None;
         self.highlighted = self.pages[n].highlight.into_iter().collect();
         self.anchor = self.pages[n].highlight;
         self.chart.reset();
@@ -426,9 +490,8 @@ impl App {
         }
     }
     fn reload(&mut self) {
-        let page = &self.pages[self.active];
-        if page.run.source.is_some() {
-            self.send(Job::Reload(Arc::downgrade(&page.run), page.describe()));
+        if let Some(path) = self.pages[self.active].run.source.clone() {
+            self.reload_files(Some(&path));
         }
     }
     fn transform(&mut self, op: Transform) {
@@ -478,7 +541,9 @@ impl App {
         });
         self.pages.remove(closing);
         if self.pages.is_empty() {
-            self.pages.push(Page::new(demo()));
+            let example = demo();
+            self.startup_demo = Arc::downgrade(&example);
+            self.pages.push(Page::new(example));
         }
         if self
             .comparison
@@ -516,29 +581,17 @@ impl App {
                     self.measure = None;
                     self.pwl = None;
                     self.comparison = None;
+                    self.file_menu = Default::default();
                     self.pages = pages;
                     self.select_page(active);
                     self.comparison = comparison;
                     self.peer_chart.reset();
                     self.status = notice;
                 }
-                Ok(Event::Refreshed(old, p)) => {
-                    if let Some(i) = self
-                        .pages
-                        .iter()
-                        .position(|p| old.as_ptr() == Arc::as_ptr(&p.run))
-                    {
-                        self.pages[i] = p;
-                        if self.active == i {
-                            self.select_page(i);
-                        }
-                        self.release_closed_windows();
-                        if self.comparison.is_some_and(|c| c.tab == i) {
-                            self.peer_chart.reset();
-                        }
-                        self.status = "已重新载入".into();
-                    }
+                Ok(Event::ConfirmReload(requests, paths)) => {
+                    self.file_menu.queue_update(requests, paths);
                 }
+                Ok(Event::Refreshed(runs)) => self.apply_file_updates(runs),
                 Ok(Event::Message(message)) => self.status = message,
                 Ok(Event::Measured(result)) => {
                     if self.has_run(&result.run) {
@@ -855,6 +908,10 @@ impl App {
                 self.open(path);
             }
         }
+        if self.pages.is_empty() {
+            self.empty_workspace(ctx);
+            return;
+        }
         self.menu(ctx);
         egui::TopBottomPanel::bottom("readout").show(ctx, |ui| {
             let p = &self.pages[self.active];
@@ -885,11 +942,16 @@ impl App {
         if self.browser_visible {
             self.tree(ctx);
         }
+        if self.pages.is_empty() {
+            return;
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ctx, |ui| {
+                self.choose_sibling_view(ui);
                 self.show_charts(ui);
             });
+        self.file_dialogs(ctx);
         self.dialogs(ctx);
         self.stateye_window(ctx);
         self.rf_dialog(ctx);

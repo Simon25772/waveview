@@ -1,6 +1,17 @@
 //! Hierarchy and display names shared by the desktop and remote signal browsers.
-use crate::io::Signal;
-use std::{borrow::Cow, collections::HashMap, path::Path};
+use crate::{
+    io::{Dataset, Signal},
+    session::{Session, Tab},
+};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::SystemTime,
+};
 
 #[derive(Default)]
 pub struct Scope {
@@ -124,51 +135,403 @@ impl Hierarchy {
     }
 }
 
-pub fn file_labels<'a>(files: impl Iterator<Item = (Option<&'a Path>, &'a str)>) -> Vec<String> {
-    let files: Vec<_> = files.collect();
-    let mut first = HashMap::new();
-    let mut counts = HashMap::new();
-    for &(path, _) in &files {
-        if let Some(path) = path {
-            *counts.entry(path).or_insert(0usize) += 1;
-            first
-                .entry(path.file_name())
-                .and_modify(|p: &mut Option<&Path>| {
-                    if *p != Some(path) {
-                        *p = None;
+/// Re-read each source once, including its derived views, before applying any changes.
+pub fn reload(tabs: &[Tab]) -> Result<Vec<Arc<Dataset>>, String> {
+    let mut tabs = tabs.to_vec();
+    for tab in &mut tabs {
+        // A regenerated file can lose plotted names or RF ports. Only the refreshed
+        // data model is resolved here. Each viewer restores its surviving curves.
+        if !tab.plot.is_empty() {
+            tab.shown.clear();
+        }
+        tab.rf = None;
+    }
+    Session {
+        version: 1,
+        comparison: None,
+        active: 0,
+        tabs,
+    }
+    .materialize()
+}
+
+/// Identify a regenerated result without scanning its waveform data. An append on the same
+/// file does not require the replacement confirmation used for rewritten simulations.
+#[derive(Clone, PartialEq, Eq)]
+pub struct FileStamp {
+    len: u64,
+    header_date: Option<String>,
+    modified: Option<SystemTime>,
+    #[cfg(unix)]
+    identity: (u64, u64),
+    #[cfg(not(unix))]
+    created: Option<SystemTime>,
+}
+
+impl FileStamp {
+    pub fn read(path: &Path) -> Option<Self> {
+        let metadata = fs::metadata(path).ok()?;
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Some(Self {
+            len: metadata.len(),
+            header_date: if metadata.is_file() {
+                header_date(path)
+            } else {
+                None
+            },
+            modified: metadata.modified().ok(),
+            #[cfg(unix)]
+            identity: (metadata.dev(), metadata.ino()),
+            #[cfg(not(unix))]
+            created: metadata.created().ok(),
+        })
+    }
+
+    pub fn regenerated(&self, new: &Self) -> bool {
+        #[cfg(unix)]
+        let replaced = self.identity != new.identity;
+        #[cfg(not(unix))]
+        let replaced = self.created != new.created;
+        replaced || new.len < self.len || (new.len == self.len && new.modified != self.modified)
+    }
+}
+
+/// Index a destination once when rebinding multiple views to the same signal list.
+pub struct SignalLookup<'a>(HashMap<&'a str, usize>);
+
+impl<'a> SignalLookup<'a> {
+    pub fn new(target: &'a Dataset) -> Self {
+        let mut names = HashMap::with_capacity(target.signals.len());
+        for (i, signal) in target.signals.iter().enumerate() {
+            names.entry(signal.name.as_str()).or_insert(i);
+        }
+        Self(names)
+    }
+
+    pub fn find(&self, old: &Dataset, id: usize) -> Option<usize> {
+        self.0.get(old.signals.get(id)?.name.as_str()).copied()
+    }
+
+    /// Keep unmatched positions until the caller applies the change to its plotted view.
+    pub fn map(&self, old: &Dataset, shown: &[usize]) -> Vec<Option<usize>> {
+        shown.iter().map(|&i| self.find(old, i)).collect()
+    }
+}
+
+fn source_extension(path: &Path) -> String {
+    let raw = if path
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("gz"))
+    {
+        path.file_stem().map(Path::new).unwrap_or(path)
+    } else {
+        path
+    };
+    raw.extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_ascii_lowercase()
+}
+
+pub fn source_title<'a>(path: &Path, data: &'a Dataset) -> &'a str {
+    if source_extension(path) == "vcd" {
+        "N/A"
+    } else {
+        &data.name
+    }
+}
+
+// Bound the header work independently of trace length, including for gzip input.
+fn header_date(path: &Path) -> Option<String> {
+    let format = source_extension(path);
+    if !matches!(format.as_str(), "raw" | "vcd") {
+        return None;
+    }
+    let file = fs::File::open(path).ok()?;
+    let stream: Box<dyn Read> = if path
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("gz"))
+    {
+        Box::new(flate2::read::GzDecoder::new(file))
+    } else {
+        Box::new(file)
+    };
+    let mut prefix = Vec::new();
+    stream.take(8192).read_to_end(&mut prefix).ok()?;
+    let text = if prefix.starts_with(&[0xff, 0xfe]) || prefix.get(1) == Some(&0) {
+        let code_units = prefix
+            .chunks_exact(2)
+            .map(|p| u16::from_le_bytes([p[0], p[1]]));
+        std::char::decode_utf16(code_units)
+            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect::<String>()
+            .into()
+    } else {
+        String::from_utf8_lossy(&prefix)
+    };
+    let value = match format.as_str() {
+        "raw" => text
+            .lines()
+            .take_while(|s| !s.trim_end().eq_ignore_ascii_case("Variables:"))
+            .find_map(|line| {
+                let (key, value) = line.split_once(':')?;
+                key.trim()
+                    .eq_ignore_ascii_case("Date")
+                    .then(|| value.trim().to_owned())
+            })?,
+        _ => {
+            let mut tokens = text.split_ascii_whitespace();
+            // VCD header directives precede $enddefinitions. Skip complete comments and version strings.
+            loop {
+                let directive = tokens.next()?;
+                if directive == "$enddefinitions" {
+                    return None;
+                }
+                let mut fields = Vec::new();
+                loop {
+                    let field = tokens.next()?;
+                    if field == "$end" {
+                        break;
                     }
-                })
-                .or_insert(Some(path));
+                    if directive == "$date" {
+                        fields.push(field);
+                    }
+                }
+                if directive == "$date" {
+                    break fields.join(" ");
+                }
+            }
+        }
+    };
+    (!value.is_empty()).then_some(value)
+}
+
+/// The properties report uses data already decoded. File dialogs never scan waveform samples.
+pub fn properties(
+    path: &Path,
+    data: &Dataset,
+    title: Option<&str>,
+    stamp: Option<&FileStamp>,
+) -> String {
+    let stored_title = source_title(path, data);
+    let extension = source_extension(path);
+    let format = match extension.as_str() {
+        "raw" => "Spice RAW file".to_owned(),
+        "vcd" => "ASCII VCD file".to_owned(),
+        "wdf" => "WDF file".to_owned(),
+        "" => "Waveform data".to_owned(),
+        ext => format!("{} file", ext.to_ascii_uppercase()),
+    };
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    let date = stamp
+        .and_then(|s| s.header_date.as_deref())
+        .unwrap_or("[N/A]");
+    let time = if extension == "vcd" { date } else { "[N/A]" };
+    format!("Path: {}\nTitle: {}\nSource title: {stored_title}\nDate: {date}\nTime: {time}\nType: {format}\nVersion: [N/A]\nData: Full Range\n# of Signals: {}",
+        path.display(), title.unwrap_or(stored_title), data.signals.len())
+}
+
+/// Directory identifiers belong to the browser window. Closing a file only retires its F index.
+#[derive(Default)]
+pub struct DirectoryIndex {
+    directories: Vec<PathBuf>,
+    ids: HashMap<PathBuf, usize>,
+    files: Vec<PathBuf>,
+}
+
+impl DirectoryIndex {
+    fn id_for(&mut self, file: &Path) -> usize {
+        let parent = file.parent().unwrap_or(Path::new(""));
+        if let Some(&id) = self.ids.get(parent) {
+            return id;
+        }
+        let id = self.directories.len();
+        self.directories.push(parent.to_owned());
+        self.ids.insert(parent.to_owned(), id);
+        id
+    }
+
+    fn sync_files<'a>(&mut self, paths: impl IntoIterator<Item = &'a Path>) {
+        let mut unique = HashSet::new();
+        let opened: Vec<_> = paths.into_iter().filter(|p| unique.insert(*p)).collect();
+        self.files.retain(|p| unique.remove(p.as_path()));
+        for p in opened {
+            if unique.remove(p) {
+                self.id_for(p);
+                self.files.push(p.to_owned());
+            }
         }
     }
-    files
-        .into_iter()
-        .map(|(path, plot)| {
-            let Some(path) = path else {
-                return plot.to_owned();
-            };
-            let base = path
-                .file_name()
-                .unwrap_or(path.as_os_str())
-                .to_string_lossy();
-            let name = if first[&path.file_name()].is_none() {
-                path.to_string_lossy()
+
+    pub fn directory_table<'a>(&mut self, paths: impl IntoIterator<Item = &'a Path>) -> String {
+        use std::fmt::Write;
+        self.sync_files(paths);
+        let mut out = String::from("Directory Table\n");
+        for (i, dir) in self.directories.iter().enumerate() {
+            let absolute = std::path::absolute(if dir.as_os_str().is_empty() {
+                Path::new(".")
             } else {
-                base.clone()
-            };
-            if plot == base || counts[path] == 1 {
-                name.into_owned()
-            } else {
-                format!("{name} · {plot}")
+                dir
+            })
+            .unwrap_or_else(|_| dir.to_path_buf());
+            let _ = writeln!(out, "D{i}: {}", absolute.display());
+        }
+        out.push_str("\nFile Table\n");
+        for (i, file) in self.files.iter().enumerate() {
+            let absolute = std::path::absolute(file).unwrap_or_else(|_| file.to_path_buf());
+            let _ = writeln!(out, "F{i}: {}", absolute.display());
+        }
+        out
+    }
+
+    pub fn file_labels<'a>(
+        &mut self,
+        files: impl Iterator<Item = (Option<&'a Path>, &'a str)>,
+    ) -> Vec<String> {
+        let files: Vec<_> = files.collect();
+        self.sync_files(files.iter().filter_map(|(p, _)| *p));
+        let mut counts = HashMap::new();
+        for (path, _) in &files {
+            if let Some(path) = path {
+                *counts.entry(*path).or_insert(0usize) += 1;
             }
-        })
-        .collect()
+        }
+        files
+            .into_iter()
+            .map(|(path, plot)| {
+                let Some(path) = path else {
+                    return plot.to_owned();
+                };
+                let base = path
+                    .file_name()
+                    .unwrap_or(path.as_os_str())
+                    .to_string_lossy();
+                let label = format!("D{}:{base}", self.id_for(path));
+                if plot == base || counts[path] == 1 {
+                    label
+                } else {
+                    format!("{label} · {plot}")
+                }
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::io::Values;
+
+    #[test]
+    fn properties_read_simulator_header_dates_and_ignore_host_clock() {
+        use std::io::Write;
+        let temp = tempfile::tempdir().unwrap();
+        let date = "Mon May 12 13:14:15 2025";
+        let path = temp.path().join("dated.vcd.gz");
+        let mut writer = flate2::write::GzEncoder::new(
+            fs::File::create(&path).unwrap(),
+            flate2::Compression::fast(),
+        );
+        write!(writer, "$comment literal $date skipped $end\n$date\n {date}\n$end\n$version Verilator release $end\n$enddefinitions $end").unwrap();
+        writer.finish().unwrap();
+        let captured = FileStamp::read(&path).unwrap();
+        let data = Dataset {
+            name: "dated.vcd".into(),
+            unit: "ns".into(),
+            signals: vec![],
+        };
+        fs::remove_file(&path).unwrap();
+        let report = properties(&path, &data, None, Some(&captured));
+        assert!(
+            report.contains(&format!("Date: {date}\nTime: {date}")),
+            "{report}"
+        );
+        assert!(report.contains("Version: [N/A]"));
+
+        let raw = temp.path().join("dated.raw");
+        let header = format!("Title: Test\r\nDate: {date}\r\nVariables:\r\n");
+        let bytes: Vec<u8> = header
+            .encode_utf16()
+            .flat_map(|c| c.to_le_bytes())
+            .collect();
+        fs::write(&raw, bytes).unwrap();
+        let before = FileStamp::read(&raw).unwrap();
+        assert!(properties(&raw, &data, None, Some(&before))
+            .contains(&format!("Date: {date}\nTime: [N/A]")));
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&raw)
+            .unwrap()
+            .write_all(b"misc")
+            .unwrap();
+        let appended = FileStamp::read(&raw).unwrap();
+        assert!(!before.regenerated(&appended));
+        fs::write(&raw, b"Title: Regenerated").unwrap();
+        assert!(appended.regenerated(&FileStamp::read(&raw).unwrap()));
+    }
+
+    #[test]
+    fn file_menu_targets_keep_order_and_source_metadata() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/reference/ramp.raw");
+        let data = crate::io::load(&fixture).unwrap().remove(0);
+        let mut other = data.clone();
+        other.signals.reverse();
+        other.signals[0].name = "v(aux)".into();
+        assert_eq!(
+            SignalLookup::new(&other).map(&data, &[1, 0, 3]),
+            [None, Some(1), None]
+        );
+        let text = properties(&fixture, &data, Some("Run B"), None);
+        for field in [
+            "Title: Run B",
+            "Source title: Transient Analysis",
+            "Type: Spice RAW file",
+            "# of Signals: 2",
+        ] {
+            assert!(text.contains(field), "{text}");
+        }
+        let vcd = Path::new("case/test.vcd.gz");
+        assert_eq!(source_title(vcd, &data), "N/A");
+        assert!(properties(vcd, &data, None, None).contains("ASCII VCD file"));
+
+        let a = Path::new("case/a/ramp.raw");
+        let b = Path::new("case/b/ramp.raw");
+        let c = Path::new("case/a/sweep.raw");
+        let mut directories = DirectoryIndex::default();
+        let table = directories.directory_table([a, a, b, c]);
+        assert_eq!(table, directories.directory_table([b, c, a]));
+        assert_eq!(
+            directories.file_labels([(Some(b), "tran")].into_iter()),
+            ["D1:ramp.raw"]
+        );
+        let after_close = directories.directory_table([b]);
+        assert_eq!(
+            after_close
+                .lines()
+                .filter(|row| row.starts_with("D0: "))
+                .count(),
+            1
+        );
+        assert!(after_close.contains(&format!(
+            "F0: {}",
+            std::path::absolute(b).unwrap().display()
+        )));
+        let rows: Vec<_> = table.lines().filter(|row| row.contains(": ")).collect();
+        assert_eq!(rows.len(), 5);
+        for (row, id, target) in [
+            (0, "D0", a.parent().unwrap()),
+            (1, "D1", b.parent().unwrap()),
+            (2, "F0", a),
+            (3, "F1", b),
+            (4, "F2", c),
+        ] {
+            assert_eq!(
+                rows[row],
+                format!("{id}: {}", std::path::absolute(target).unwrap().display())
+            );
+        }
+    }
 
     #[test]
     fn parent_scopes_and_same_named_sources_stay_distinct() {
@@ -202,8 +565,8 @@ mod tests {
             (Some(Path::new("b/output.raw")), "tran"),
         ];
         assert_eq!(
-            file_labels(paths.into_iter()),
-            ["a/output.raw", "b/output.raw"]
+            DirectoryIndex::default().file_labels(paths.into_iter()),
+            ["D0:output.raw", "D1:output.raw"]
         );
     }
 }

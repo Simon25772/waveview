@@ -297,6 +297,129 @@ set result [catch {
     set ber [file join $work ber.png]
     remote [list wvsStatEye write $ber -format png]
     if {[readfile $density] eq [readfile $ber]} {error "BER and density images were identical"}
+    # Drive the file popup by its screen coordinates while a different file is plotted.
+    set sourceA [file join $work {文件 A.raw}]
+    set sourceB [file join $work {文件 B.raw}]
+    foreach path [list $sourceA $sourceB] {file copy [file join $fixtures ramp.raw] $path}
+    command open $sourceA
+    command open $sourceB
+    remote {
+        destroy .stateye
+        raise .; update
+        proc menuOn {row} {
+            set tree .pane.left.tree
+            $tree see $row
+            update idletasks
+            lassign [$tree bbox $row #0] x y width height
+            set x [expr {$x+35}]; set y [expr {$y+$height/2}]
+            if {[$tree identify row $x $y] ne $row} {error "File menu missed $row"}
+            event generate $tree <ButtonPress-3> -x $x -y $y
+            event generate $tree <ButtonRelease-3> -x $x -y $y
+            update idletasks
+        }
+        proc menuChoose {row entry} {
+            menuOn $row
+            if {![winfo ismapped .filemenu]} {error "File popup did not open"}
+            set i [.filemenu index $entry]
+            set y [expr {[.filemenu yposition $i]+4}]
+            event generate .filemenu <Motion> -x 22 -y $y
+            event generate .filemenu <ButtonPress-1> -x 22 -y $y
+            event generate .filemenu <ButtonRelease-1> -x 22 -y $y
+        }
+        set rootA [browserItem [expr {$browserFile-1}] 0]
+        set rootB [browserItem $browserFile 0]
+        menuChoose $rootA {Show Title}
+    }
+    waitfor {expr {$browserShowTitles && [string match {*<Transient Analysis>} [.pane.left.tree item $rootB -text]]}}
+    remote {menuChoose $rootA {Edit Title}}
+    waitfor {expr {[winfo exists .filetitle.value] && $fileTitleText eq "Transient Analysis"}}
+    remote {set fileTitleText {A $[test]}; .filetitle.ok invoke}
+    waitfor {expr {[string first {A $[test]} [.pane.left.tree item $rootA -text]]>=0}}
+    if {[remote {string first {A $[test]} [.pane.left.tree item $rootB -text]}]>=0} {error "Edited wrong title"}
+    remote {menuChoose $rootA {Copy Label}}
+    waitfor {expr {[clipboard get] eq [.pane.left.tree item $rootA -text]}}
+    remote {menuChoose $rootA {WDF Properties}}
+    waitfor {expr {[winfo exists .fileinfo] && [string match {*文件 A.raw*} [.fileinfo.body get 1.0 end]]}}
+    remote {.fileinfo.close invoke; menuChoose $rootA {Directory/File Table}}
+    waitfor {expr {[winfo exists .fileinfo] && [string match {*文件 A.raw*文件 B.raw*} [.fileinfo.body get 1.0 end]]}}
+    remote {.fileinfo.close invoke}
+    set fd [open "$sourceA.new" w]; puts -nonewline $fd [string map {{ 0.75} { 8.75}} [readfile [file join $fixtures ramp.raw]]]; close $fd
+    file rename -force "$sourceA.new" $sourceA
+    remote {menuChoose $rootA {Update WDF}}
+    waitfor {expr {[winfo exists .__tk__messagebox.cancel]}}
+    remote {.__tk__messagebox.cancel invoke}
+    waitfor {expr {!$requestBusy && ![llength $requests]}}
+    command run [remote {expr {[llength $browserRoots]-2}}]
+    remote {request samples 1 0}
+    waitfor {expr {[winfo exists .samples] && [lindex [.samples.table item [lindex [.samples.table children {}] end] -values] end]==0.75}}
+    remote {destroy .samples; menuChoose $rootA {Update WDF}}
+    waitfor {expr {[winfo exists .__tk__messagebox.ok]}}
+    remote {.__tk__messagebox.ok invoke}
+    waitfor {expr {!$requestBusy && ![llength $requests]}}
+    command run [remote {expr {[llength $browserRoots]-2}}]
+    remote {request samples 1 0}
+    waitfor {expr {[winfo exists .samples] && [lindex [.samples.table item [lindex [.samples.table children {}] end] -values] end]==8.75}}
+    remote {destroy .samples; menuChoose $rootA {Close Selected Files}}
+    waitfor {expr {[winfo exists .filechoice] && [string match {*文件 A.raw*} [.filechoice.rows get [.filechoice.rows curselection]]]}}
+    remote {
+        .filechoice.rows selection clear 0 end
+        .filechoice.rows selection set end
+        .filechoice.ok invoke
+    }
+    waitfor {expr {[string first {文件 B.raw} $browserFiles]<0 && [string first {文件 A.raw} $browserFiles]>=0}}
+    remote {
+        set rootA [browserItem $browserFile 0]
+        set itemCount [llength $browserRoots]
+        after 100 {.__tk__messagebox.cancel invoke}
+        menuChoose $rootA {Close This File}
+        if {[llength $browserRoots]!=$itemCount} {error "Cancel closed the source"}
+        after 100 {.__tk__messagebox.ok invoke}
+        menuChoose $rootA {Close All}
+    }
+    waitfor {expr {![llength $browserRoots] && ![llength [.pane.chart find withtag wave]] && ![llength $names]}}
+    command open $sourceB
+    remote {
+        set root [browserItem 0 0]
+        set scope [lindex [.pane.left.tree children $root] 0]
+        menuChoose $scope {Copy Label}
+        if {[clipboard get] ne [.pane.left.tree item $scope -text]} {error "Scope label did not copy"}
+        menuOn $root
+        if {![catch {.filemenu index {Update All WDF}}] || ![catch {.filemenu index {Close All}}]} {error "Single-file menu contains bulk actions"}
+        tk::MenuUnpost .filemenu
+    }
+    set sourceC [file join $work {文件 C.raw}]
+    set fd [open $sourceC w]
+    puts -nonewline $fd [string map {{v(out)} {v(aux)} { 0.75} { 13.75}} [readfile [file join $fixtures ramp.raw]]]
+    close $fd
+    command open $sourceA
+    command browse_file $sourceC
+    command run 0
+    command compare 1 1
+    remote {menuChoose [browserItem 2 0] {Set as Source of Plotted Signals}}
+    waitfor {expr {[llength [.pane.left.tree children {}]]==3 && $shown eq {0} && $names eq {v(in) v(aux)} && [winfo exists .comparison]}}
+    command run 1
+    waitfor {expr {$shown eq {0} && $names eq {v(in) v(aux)}}}
+    remote {
+        set labels {}
+        foreach row [.pane.left.tree children {}] {lappend labels [.pane.left.tree item $row -text]}
+        if {[llength [lsearch -all -glob $labels {*文件 C.raw*}]]!=1 || ![string match {*文件 B.raw*文件 A.raw*文件 C.raw*} $labels]} {
+            error "Source roots were duplicated or reordered: $labels"
+        }
+    }
+    set modified [string map {{v(in)} {v(new)}} [readfile $sourceC]]
+    set fd [open "$sourceC.new" w]; puts -nonewline $fd $modified; close $fd
+    file rename -force "$sourceC.new" $sourceC
+    remote {set currentRoot [browserItem $browserFile 0]; menuChoose $currentRoot {Update All WDF}}
+    waitfor {expr {[winfo exists .__tk__messagebox.ok]}}
+    remote {.__tk__messagebox.ok invoke}
+    waitfor {expr {[winfo exists .fileinfo] && [string first {v(in)} [.fileinfo.body get 1.0 end]]>=0 && ![llength $shown] && $names eq {v(new) v(aux)}}}
+    remote {
+        .fileinfo.close invoke
+        after 100 {.__tk__messagebox.ok invoke}
+        menuChoose [browserItem $browserFile 0] {Close This File}
+    }
+    waitfor {expr {[llength [.pane.left.tree children {}]]==2 && [string first {文件 C.raw} $browserFiles]<0}}
+    puts "X11 file menu passed: right-click targeting, title toggle/edit/copy, properties, directory table, disk reload, file chooser, confirmation, empty browser and reopen, matched signals across two plots, missing signals on reload"
     puts "X11 passed: waveform navigation keys, RF zoom history, mouse, cursors, measurements, sample table, calculator, synchronized plots, portable session, PWL editing, CSV/SVG/MAT/PNG/PDF, digital signals, Polar/Smith geometry and RF session round-trip"
 } message options]
 catch {send -async $target {after idle {destroy .}}}

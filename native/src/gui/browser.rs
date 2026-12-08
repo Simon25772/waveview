@@ -1,10 +1,16 @@
 use super::*;
-use std::{collections::HashSet, sync::Weak};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Weak,
+};
 
 #[derive(Default)]
 pub(super) struct BrowserTree {
     runs: Vec<Weak<Run>>,
     labels: Vec<String>,
+    pub(super) directories: crate::browser::DirectoryIndex,
+    pub(super) file_order: Vec<PathBuf>,
+    groups: Vec<Vec<usize>>,
     expanded: HashSet<(usize, usize)>,
     rows: Vec<(usize, usize, usize)>,
     active: Option<usize>,
@@ -28,11 +34,47 @@ impl BrowserTree {
                     .is_some_and(|(old, page)| old.as_ptr() == Arc::as_ptr(&page.run))
             });
             self.runs = pages.iter().map(|p| Arc::downgrade(&p.run)).collect();
-            self.labels = crate::browser::file_labels(
-                pages
-                    .iter()
-                    .map(|p| (p.run.source.as_deref(), p.run.data.name.as_str())),
-            );
+            self.groups.clear();
+            let mut group_ids = HashMap::new();
+            let mut paths = HashSet::new();
+            for (file, page) in pages.iter().enumerate() {
+                let run = &page.run;
+                if let Some(path) = &run.source {
+                    paths.insert(path);
+                    if !self.file_order.contains(path) {
+                        self.file_order.push(path.clone());
+                    }
+                }
+                let key = (
+                    run.source.as_ref(),
+                    run.data.name.as_str(),
+                    run.source.is_none().then(|| Arc::as_ptr(run)),
+                );
+                let id = *group_ids.entry(key).or_insert_with(|| {
+                    self.groups.push(vec![]);
+                    self.groups.len() - 1
+                });
+                self.groups[id].push(file);
+            }
+            self.file_order.retain(|path| paths.contains(path));
+            self.groups.sort_by_key(|g| {
+                pages[g[0]]
+                    .run
+                    .source
+                    .as_ref()
+                    .and_then(|p| self.file_order.iter().position(|path| path == p))
+                    .map_or(0, |i| i + 1)
+            });
+            let labels = self.directories.file_labels(self.groups.iter().map(|g| {
+                let run = &pages[g[0]].run;
+                (run.source.as_deref(), run.data.name.as_str())
+            }));
+            self.labels = vec![String::new(); pages.len()];
+            for (group, label) in self.groups.iter().zip(labels) {
+                for &file in group {
+                    self.labels[file] = label.clone();
+                }
+            }
             self.active = None;
             self.dirty = true;
         }
@@ -44,8 +86,13 @@ impl BrowserTree {
         }
         if self.dirty {
             self.rows.clear();
-            for (file, page) in pages.iter().enumerate() {
-                let tree = &page.run.hierarchy;
+            for group in &self.groups {
+                let file = if group.contains(&active) {
+                    active
+                } else {
+                    group[0]
+                };
+                let tree = &pages[file].run.hierarchy;
                 let mut stack = vec![(0, 0)];
                 while let Some((scope, depth)) = stack.pop() {
                     self.rows.push((file, scope, depth));
@@ -67,8 +114,11 @@ impl BrowserTree {
 
 impl App {
     fn hierarchy_view(&mut self, ui: &mut egui::Ui) {
-        self.browser_tree.update(&self.pages, self.active);
+        let inspected = self.file_menu.inspected.unwrap_or(self.active);
+        self.browser_tree.update(&self.pages, inspected);
         let mut chosen = None;
+        let mut inspect = None;
+        let mut action = None;
         ui.strong("文件与层级");
         egui::ScrollArea::vertical()
             .id_salt("file_hierarchy")
@@ -95,18 +145,41 @@ impl App {
                             }
                         }
                         let label = if scope == 0 {
-                            &self.browser_tree.labels[file]
+                            self.file_menu
+                                .label(&self.browser_tree.labels[file], &page.run)
                         } else {
-                            &node.label
+                            node.label.clone()
+                        };
+                        let selected_scope = if self.file_menu.inspected.is_some() {
+                            0
+                        } else {
+                            self.scope.unwrap_or(0)
                         };
                         let response = ui.add(
-                            egui::Button::new(label)
-                                .selected(file == self.active && self.scope.unwrap_or(0) == scope)
+                            egui::Button::new(&label)
+                                .selected(file == inspected && scope == selected_scope)
                                 .frame(false)
                                 .sense(egui::Sense::click_and_drag()),
                         );
-                        if response.clicked() || response.drag_started() {
+                        let is_file = page.run.source.is_some();
+                        if is_file && response.secondary_clicked() {
+                            if scope == 0 {
+                                inspect = Some(file);
+                            } else {
+                                chosen = Some((file, scope));
+                            }
+                        } else if response.clicked() || response.drag_started() {
                             chosen = Some((file, scope));
+                        }
+                        if is_file {
+                            response.context_menu(|ui| {
+                                if let Some(command) = self
+                                    .file_menu
+                                    .menu(ui, self.browser_tree.file_order.len() > 1)
+                                {
+                                    action = Some((file, command, label.clone()));
+                                }
+                            });
                         }
                         if response.drag_started() {
                             let ids: Vec<usize> =
@@ -116,10 +189,20 @@ impl App {
                     });
                 }
             });
+        if let Some(file) = inspect {
+            self.file_menu.inspected = Some(file);
+            self.refresh_filter = true;
+        }
+        if let Some((file, command, label)) = action {
+            self.file_action(file, command, &label, ui.ctx());
+            return;
+        }
         if let Some((file, scope)) = chosen {
+            let was_inspecting = self.file_menu.inspected.take().is_some();
             if file != self.active {
                 self.select_page(file);
             }
+            self.refresh_filter |= was_inspecting;
             let next = (scope != 0).then_some(scope);
             if next != self.scope {
                 self.scope = next;
@@ -130,6 +213,27 @@ impl App {
             }
         }
     }
+    pub(super) fn choose_sibling_view(&mut self, ui: &mut egui::Ui) {
+        self.browser_tree
+            .update(&self.pages, self.file_menu.inspected.unwrap_or(self.active));
+        let Some(group) = self
+            .browser_tree
+            .groups
+            .iter()
+            .find(|g| g.len() > 1 && g.contains(&self.active))
+        else {
+            return;
+        };
+        let mut selected = self.active;
+        ui.horizontal_wrapped(|ui| {
+            for (pos, &file) in group.iter().enumerate() {
+                ui.selectable_value(&mut selected, file, format!("视图 {}", pos + 1));
+            }
+        });
+        if selected != self.active {
+            self.select_page(selected);
+        }
+    }
     pub(super) fn tree(&mut self, ctx: &egui::Context) {
         egui::SidePanel::left("browser")
             .default_width(242.)
@@ -137,9 +241,18 @@ impl App {
             .resizable(true)
             .show(ctx, |ui| {
                 self.hierarchy_view(ui);
+                if self.pages.is_empty() {
+                    return;
+                }
                 ui.separator();
                 ui.strong("信号列表");
-                let p = &mut self.pages[self.active];
+                let browser_page = self.file_menu.inspected.unwrap_or(self.active);
+                let browser_scope = if self.file_menu.inspected.is_some() {
+                    0
+                } else {
+                    self.scope.unwrap_or(0)
+                };
+                let p = &mut self.pages[browser_page];
                 self.refresh_filter |= ui
                     .add(
                         egui::TextEdit::singleline(&mut self.search)
@@ -154,7 +267,7 @@ impl App {
                     } else {
                         None
                     };
-                    self.filtered = p.run.hierarchy.scopes[self.scope.unwrap_or(0)]
+                    self.filtered = p.run.hierarchy.scopes[browser_scope]
                         .signals
                         .iter()
                         .copied()
@@ -174,7 +287,10 @@ impl App {
                     self.highlighted = self.filtered.iter().copied().collect();
                     p.highlight = self.filtered.first().copied();
                 }
-                if self.highlighted.len() > 1 && p.rf.is_none() {
+                if self.file_menu.inspected.is_none()
+                    && self.highlighted.len() > 1
+                    && p.rf.is_none()
+                {
                     ui.horizontal(|ui| {
                         if ui.button("绘制高亮").clicked() {
                             let extra = self
