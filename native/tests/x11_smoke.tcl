@@ -19,6 +19,12 @@ proc command {args} {
     remote [list request {*}$args]
     waitfor [list expr "\$frameCount>$n"]
 }
+proc chartkey {event} {
+    set n [remote {set frameCount}]
+    remote {focus -force .pane.chart; update}
+    remote [list event generate .pane.chart $event]
+    waitfor [list expr "\$frameCount>$n"]
+}
 proc readfile {path} {set f [open $path];set s [read $f];close $f;return $s}
 proc filecopyready {path} {
     set limit [expr {[clock milliseconds]+15000}]
@@ -30,6 +36,16 @@ set result [catch {
     waitfor {expr {$frameCount>0 && [llength $names]==2 && [llength [.pane.chart find withtag wave]]>10}}
     lappend children [remote {pid}]
     remote {
+        set headings {}
+        for {set i 0} {$i<=[.menu index end]} {incr i} {
+            if {[.menu type $i] eq "cascade"} {lappend headings [.menu entrycget $i -label]}
+        }
+        if {$headings ne {文件 波形 工具 配置}} {error "Unexpected main menus: $headings"}
+        .menu.config invoke 显示波形浏览器
+        if {$browserVisible || ".pane.left" in [.pane panes]} {error "Configuration did not hide the browser"}
+        focus -force .pane.chart; update
+        event generate .pane.chart <Control-h>; update
+        if {!$browserVisible || ".pane.left" ni [.pane panes]} {error "Ctrl+H did not restore the browser"}
         proc primaryTrace {} {
             set c .pane.chart
             foreach item [$c find withtag wave] {
@@ -43,7 +59,62 @@ set result [catch {
     }
     command zoom 425 0.5
     if {[remote {expr {$initialTrace eq [primaryTrace]}}]} {error "Zoom left waveform pixels unchanged"}
-    command fit
+    set zoomed [remote {primaryTrace}]
+    chartkey <Control-u>
+    if {[remote {primaryTrace}] ne [remote {set initialTrace}]} {error "Ctrl+U did not undo zoom"}
+    chartkey <Key-r>
+    if {[remote {primaryTrace}] ne $zoomed} {error "R did not redo zoom"}
+    chartkey <Left>
+    if {[remote {primaryTrace}] eq $zoomed} {error "Left did not pan the chart"}
+    chartkey <Right>
+    if {[remote {primaryTrace}] ne $zoomed} {error "Right did not reverse the pan"}
+    chartkey <Key-x>
+    if {[remote {primaryTrace}] ne [remote {set initialTrace}]} {error "X did not reset the viewport"}
+    chartkey <Control-u>
+    chartkey <Control-t>
+    if {[remote {primaryTrace}] ne $zoomed} {error "Fitting panels changed the horizontal zoom"}
+    chartkey <Left>
+    set panned [remote {primaryTrace}]
+    chartkey <Key-r>
+    if {[remote {primaryTrace}] ne $panned} {error "Pan did not clear the redo branch"}
+    chartkey <Key-x>
+    command range 5e-10 1.5e-9
+    chartkey <Right>
+    set panFile [file join $work "right-[pid].wvr"]
+    remote [list request save $panFile]
+    filecopyready $panFile
+    if {![regexp {"range"\s*:\s*\[\s*([^,]+),\s*([^]]+)\]} [readfile $panFile] -> low high] ||
+        abs($low-1e-9)>1e-20 || abs($high-2e-9)>1e-20} {error "Right did not pan by half a viewport"}
+    chartkey <Key-x>
+    set n [remote {set frameCount}]
+    remote {
+        event generate .pane.chart <KeyPress-h>
+        if {[.pane.chart cget -cursor] ne "crosshair"} {error "H did not arm horizontal zoom"}
+        event generate .pane.chart <ButtonPress-1> -x 220 -y 95
+        event generate .pane.chart <B1-Motion> -x 510 -y 170
+        if {![llength [.pane.chart find withtag selection]]} {error "Missing horizontal selection box"}
+        event generate .pane.chart <ButtonRelease-1> -x 510 -y 170
+        event generate .pane.chart <KeyRelease-h>
+        if {$horizontalBox || [llength [.pane.chart find withtag selection]]} {error "H left selection armed"}
+    }
+    waitfor [list expr "\$frameCount>$n"]
+    if {[remote {primaryTrace}] eq [remote {set initialTrace}]} {error "H drag did not zoom"}
+    chartkey <Key-x>
+    remote {set active B}
+    chartkey <Key-f>
+    if {![remote {string match "*B 1.00000e-9 *" $status}]} {error "F did not move active B to first following sample"}
+    chartkey <F9>
+    if {![remote {string match "*B 2.00000e-9 *" $status}]} {error "F9 did not advance active B"}
+    chartkey <Key-b>
+    if {![remote {string match "*B 1.00000e-9 *" $status}]} {error "B did not move to previous sample"}
+    remote {
+        focus -force .pane.left.filter; update
+        event generate .pane.left.filter <Key-f>; update
+        if {$filter ne "f"} {error "waveform shortcut intercepted filter input"}
+        set filter {}; focus -force .pane.chart; update
+        set active A
+    }
+    command clear
     set firstSave [file join $work "burst-before-[pid].wvr"]
     set undoSave [file join $work "burst-undo-[pid].wvr"]
     remote [list set burstFiles [list $firstSave $undoSave]]
@@ -119,6 +190,40 @@ set result [catch {
     command open $standalone
     waitfor {expr {[string first "twice" [wm title .]]>=0}}
     command compare off
+    # Close the modeless reports so the drop lands on the waveform canvas.
+    remote {destroy .samples .measure; raise .; update}
+    command browse_file [file join $fixtures bus.vcd]
+    waitfor {expr {![llength $shown] && [llength $names]==3 && ![llength $ids]}}
+    remote {
+        set tree .pane.left.tree
+        set root [browserItem $browserFile 0]
+        set scope [lindex [$tree children $root] 0]
+        if {[$tree item $scope -text] ne "top"} {error "VCD scope missing from file tree"}
+        $tree selection set $scope
+    }
+    waitfor {expr {$browserScope>0 && [llength $ids]==3 && [string trim [.pane.left.names get 0]] eq "a"}}
+    remote {
+        set box .pane.left.names
+        $box selection set 0 1
+        lassign [$box bbox 0] x y width height
+        set y [expr {$y+$height/2}]
+        event generate $box <ButtonPress-1> -x 12 -y $y
+        set dropX [expr {[winfo rootx .pane.chart]-[winfo rootx $box]+160}]
+        set dropY [expr {[winfo rooty .pane.chart]-[winfo rooty $box]+100}]
+        event generate $box <B1-Motion> -x $dropX -y $dropY
+        event generate $box <ButtonRelease-1> -x $dropX -y $dropY
+    }
+    waitfor {expr {[llength $shown]==2}}
+    remote {
+        set box .pane.left.names
+        focus -force $box
+        $box selection clear 0 end
+        $box selection set 0
+        event generate $box <Return>
+        event generate $box <Return>
+    }
+    waitfor {expr {!$requestBusy && ![llength $requests]}}
+    if {[remote {lsort -integer $shown}] ne {0 1}} {error "Adding a displayed signal changed the plot"}
     command open [file join $fixtures bus.vcd]
     waitfor {expr {[llength $names]>=1 && [llength [.pane.chart find withtag wave]]>10}}
     set ::states [remote {
@@ -135,6 +240,14 @@ set result [catch {
     remote {.rf.ok invoke}
     waitfor [list expr "\$frameCount>$n && \$rfmode eq \"Polar\""]
     command rf Smith Reflection 75 auto {*}[remote {set rfpairs}]
+    command zoom 425 0.8
+    set rfZoom [remote {set rfradius}]
+    if {![string is double -strict $rfZoom]} {error "RF zoom did not set radius"}
+    chartkey <Control-u>
+    if {[remote {set rfradius}] ne "auto"} {error "RF undo did not restore automatic radius"}
+    chartkey <Key-r>
+    if {[remote {set rfradius}] ne $rfZoom} {error "RF redo lost radius"}
+    chartkey <Key-x>
     set f [file join $work smith.svg]
     remote [list request svg $f];filecopyready $f
     if {[string first "Smith" [readfile $f]]<0 || [string first "75.0000" [readfile $f]]<0} {error "Missing Smith SVG geometry"}
@@ -164,7 +277,7 @@ set result [catch {
     set ber [file join $work ber.png]
     remote [list wvsStatEye write $ber -format png]
     if {[readfile $density] eq [readfile $ber]} {error "BER and density images were identical"}
-    puts "X11 passed: mouse, cursors, measurements, sample table, calculator, synchronized plots, portable session, PWL editing, CSV/SVG/MAT/PNG/PDF, digital signals, Polar/Smith geometry and RF session round-trip"
+    puts "X11 passed: waveform navigation keys, RF zoom history, mouse, cursors, measurements, sample table, calculator, synchronized plots, portable session, PWL editing, CSV/SVG/MAT/PNG/PDF, digital signals, Polar/Smith geometry and RF session round-trip"
 } message options]
 catch {send -async $target {after idle {destroy .}}}
 if {$result} {puts stderr [dict get $options -errorinfo];catch {exec kill {*}$children};exit 1}

@@ -30,6 +30,7 @@ pub(super) const COMMANDS: &[&str] = &[
     "sx_extract_trace",
     "sx_next_trace",
     "sx_get_sweep_condition",
+    "sx_get_parm_cond",
     "sx_open_sim_file_write",
     "sx_write_open",
     "sx_write_close",
@@ -39,6 +40,7 @@ pub(super) const COMMANDS: &[&str] = &[
     "wvs_transport_samples",
     "wvs_source_sweep_index",
     "sx_compare_waveform",
+    "sx_wf_totimedomain",
     "sx_check_waveform",
     "sx_cputime",
     "sx_mem",
@@ -48,6 +50,8 @@ pub(super) const COMMANDS: &[&str] = &[
 ];
 #[derive(Default)]
 pub(super) struct Results {
+    derived: Option<String>,
+    pub(super) members: BTreeMap<String, String>,
     dirs: Vec<PathBuf>,
     macros: macros::Macros,
     declared: BTreeMap<String, Vec<(String, Vec<f64>)>>,
@@ -133,12 +137,15 @@ impl State {
                 return Err("source signal count changed".into());
             }
         }
-        let changed: std::collections::HashSet<_> =
-            pending.iter().map(|(key, _)| key.clone()).collect();
+        let mut changed = std::collections::HashSet::new();
         for (key, new) in pending {
-            let w = self.waves.get_mut(&key).unwrap();
-            w.samples = Samples::Loaded(new);
-            w.cache.take();
+            let new = std::rc::Rc::new(new);
+            for id in std::iter::once(&key).chain(self.results.members.get(&key)) {
+                let wave = self.waves.get_mut(id).unwrap();
+                wave.samples = Samples::Loaded(new.clone());
+                wave.cache.take();
+                changed.insert(id.clone());
+            }
         }
         for scan in self
             .scans
@@ -148,7 +155,7 @@ impl State {
             scan.reload(&self.waves[&scan.wave]);
         }
         if let Some(g) = &mut self.graph {
-            g.data_reloaded()
+            g.data_reloaded(&changed)
         }
         Ok(file)
     }
@@ -245,7 +252,10 @@ impl State {
                 }));
             }
         }
-        if !(COMMANDS.contains(&cmd) && !cmd.starts_with("sx_export_")
+        if !(matches!(
+            cmd,
+            "sx_get_num_sweeps" | "sx_get_sweep_conditions" | "sx_get_sweep_parameters"
+        ) || COMMANDS.contains(&cmd) && !cmd.starts_with("sx_export_")
             || matches!(cmd, "sx_close_sim_file" | "sx_close_wdf")
                 && args.get(1).is_some_and(|k| self.results.writing(k)))
         {
@@ -455,6 +465,10 @@ impl State {
                     .position(|k| k.as_str() == f)
                     .unwrap_or(0)
                     .to_string())
+            }
+            ["sx_wf_totimedomain", w, "-range", range, "-interval", step]
+            | ["sx_wf_totimedomain", w, "-interval", step, "-range", range] => {
+                self.time_domain(w, range, step)
             }
             ["sx_compare_waveform", a, b, opt @ ..] => self.difference_wave(a, b, opt),
             ["sx_check_waveform", rule, report] => {

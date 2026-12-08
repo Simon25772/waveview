@@ -1,5 +1,64 @@
 use super::*;
 impl State {
+    pub(super) fn time_domain(&mut self, key: &str, range: &str, step: &str) -> Answer {
+        let (from, to) = range.split_once(',').ok_or("expected -range start,end")?;
+        let wave = self.wave(key)?;
+        let file = self.file(&wave.file)?;
+        let index = self
+            .order
+            .iter()
+            .position(|id| id == &wave.file)
+            .ok_or("unknown file")?;
+        // RAW and Touchstone readers expose display projections of each complex channel.
+        // Resolve the real/imaginary pair in this file, even if another file is active.
+        let mut name = wave.name.as_str();
+        let operand = match name.rsplit_once(" · ") {
+            Some((base, "Re" | "Im" | "dB" | "幅值" | "相位 °"))
+                if self.find(file, &format!("{base} · Re")) != NULL
+                    && self.find(file, &format!("{base} · Im")) != NULL =>
+            {
+                name = base;
+                self.single_operand(&format!("{index}|{base}"), false)?
+            }
+            _ => self.single_operand(key, false)?,
+        };
+        let (x, y) =
+            super::super::formula::time_domain(operand, number(from)?, number(to)?, number(step)?)?;
+        let ext = file
+            .path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let prefix = if ext == "ts" || ext.starts_with('s') && ext.ends_with('p') {
+            "S-Par."
+        } else {
+            ""
+        };
+        let label = format!("IFT.{index}|{prefix}{name}");
+        let target = self
+            .results
+            .derived
+            .clone()
+            .filter(|id| self.files.contains_key(id))
+            .unwrap_or_else(|| {
+                let id = self.handle("file");
+                self.files.insert(
+                    id.clone(),
+                    super::super::File {
+                        path: "derived waveforms".into(),
+                        title: "derived waveforms".into(),
+                        unit: "s".into(),
+                        waves: vec![],
+                    },
+                );
+                self.order.push(id.clone());
+                self.results.derived = Some(id.clone());
+                id
+            });
+        Ok(self.publish_in(target, &label, "s".into(), Samples::Analog(x, y), 0, None))
+    }
+
     pub(super) fn difference_wave(&mut self, a: &str, b: &str, options: &[&str]) -> Answer {
         let mut tol = 0.;
         let mut all = false;

@@ -69,6 +69,12 @@ set f [sx_open_wdf sweep.dat]
 set w [sx_first_wave $f]
 set b [sx_extract_trace $w -trace 1]
 ck {[sx_get_sweep_condition $f 1 withname] eq "temp=40" && [sx_next_trace $w] eq $b && [sx_find_trace_in_file $f Y temp=40] eq $b && [sx_get_real_at_x $b 0]==2} sweep
+set first [sx_extract_trace $w -trace 0]
+emit [file join $dir sweep.dat] "#format 2dsweep temp\nTIME Y\n#sweep 20\n0 9\n1n 10\n#sweep 40\n0 12\n1n 13"
+sx_reload_wdf $w
+ck {[sx_get_real_at_x $first 0]==9 && [sx_get_real_at_x $b 0]==12 && [sx_extract_trace $w -trace 0] eq $first} shared_reload
+sx_close_wdf $f
+ck {![sx_is_obj $first] && ![sx_is_obj $w]} release_sweep
 ck {[string match {*CPU Time : *s*} [sx_cputime]] && [string match {Memory usage: *MB*} [sx_mem]]} process
 emit [file join $dir macros.eq] "gain(x) = 2*x+1\ntriple(x) = gain(x)+x"
 sx_load_macro [file join $dir macros.eq]
@@ -96,4 +102,35 @@ sx_log {set recorded yes}
     assert!(fs::read_to_string(log)
         .unwrap()
         .contains("set recorded yes"));
+}
+
+#[test]
+fn sweep_selection_and_time_domain_match_b04() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let tmp = tempfile::tempdir().unwrap();
+    for (dir, name) in [
+        ("tests/fixtures", "ift_spectrum.raw"),
+        ("../tests/fixtures", "channel_sparam.s2p"),
+        ("../tests/fixtures", "sweep_divider.sw0"),
+        ("../tests/reference", "ramp.raw"),
+    ] {
+        fs::copy(root.join(dir).join(name), tmp.path().join(name)).unwrap();
+    }
+    for (script, success) in [
+        ("time_domain.tcl", "IFT passed"),
+        ("sweep_selection.tcl", "sweep conditions passed"),
+    ] {
+        let run = Command::new(env!("CARGO_BIN_EXE_waveview-rust"))
+            .current_dir(tmp.path())
+            .arg("-ace_no_gui")
+            .arg(root.join("tests/fixtures").join(script))
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success() && String::from_utf8_lossy(&run.stdout).contains(success),
+            "{script}: {}\n{}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
 }

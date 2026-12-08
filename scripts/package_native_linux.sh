@@ -7,7 +7,8 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$output"
 work=$(mktemp -d "$output/.waveview-linux.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
-name="Waveform-Studio-Rust-0.6.0-alpha.1-linux-$(uname -m)"
+release=$("$binary" --version)
+name="Waveform-Studio-Rust-${release##* }-linux-$(uname -m)"
 mkdir -p "$work/$name/bin"
 install -m755 "$binary" "$work/$name/bin/waveview-rust"
 install -m755 "$root/native/linux/waveview-rust" "$work/$name/waveview-rust"

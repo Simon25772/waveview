@@ -4,7 +4,7 @@ Waveform Studio 是模拟与数字仿真波形查看器，可以浏览信号层�
 
 ## Rust 桌面版
 
-`native/` 包含 0.6.0-alpha.1 的 Rust 实现。桌面版使用 egui，Linux 的 SSH 会话使用 Tk 8.6 或更新版本通过 X11 显示。文件解析、视图索引、分析、导出和 ACE 回调均在 Rust 进程中执行。打开和运行波形无需 Python。带许可证的文件格式使用本机相应的厂商转换器。
+`native/` 包含 0.6.0-alpha.2 的 Rust 实现。桌面版使用 egui，Linux 的 SSH 会话使用 Tk 8.6 或更新版本通过 X11 显示。文件解析、视图索引、分析、导出和 ACE 回调均在 Rust 进程中执行。打开和运行波形无需 Python。带许可证的文件格式使用本机相应的厂商转换器。
 
 在仓库根目录构建并打开波形：
 
@@ -13,7 +13,17 @@ cargo build --locked --release --manifest-path native/Cargo.toml
 native/target/release/waveview-rust tests/reference/ramp.raw
 ```
 
-在 FourStar 已安装的账号中，使用 `ssh -Y FourStar` 登录后，运行 `~/.local/bin/waveview-rust /path/to/result.raw`。省略路径可打开交互示例。左侧双击信号显示或隐藏，滚轮缩放，拖动平移，Shift 拖动框选范围。在「分析」中可打开波形计算器、测量区间、查看采样和生成 FFT 或眼图。保存为 `.wvs` 会嵌入采样，可带到另一台机器。保存为 `.wvr` 会记录源文件、派生计算和联动视图，适合反复打开同一个工程。
+在 FourStar 已安装的账号中，使用 `ssh -Y FourStar` 登录后，运行 `~/.local/bin/waveview-rust /path/to/result.raw`。省略路径可打开交互示例。从「文件」菜单打开普通波形后，在左上文件树选择层级，在下方列表双击信号或将多选信号拖入右侧绘图区。命令行直接传文件会快速预览前四路，打开已保存的会话会恢复原有曲线。在「工具」中可打开波形计算器、测量区间、查看采样和生成 FFT 或眼图。保存为 `.wvs` 会嵌入采样，可带到另一台机器。保存为 `.wvr` 会记录源文件、派生计算和联动视图，适合反复打开同一个工程。
+
+### 与 b04 对照过的操作
+
+| 操作 | Rust 桌面和 FourStar X11 |
+| --- | --- |
+| 浏览 RAW / VCD | 文件根的信号列表为空。选择 RAW 的 `toplevel` 可见顶层模拟量。选择 VCD 的 `top` 等作用域列出该层的短名，绘图使用完整名称。 |
+| 添加波形 | 双击一行，或多选信号后拖入绘图区。拖动作用域只添加直属信号，拖动文件根添加整份数据。 |
+| 移动游标 | 焦点在波形上时按 `F` / `F9` 前进到下一采样点，`B` 后退到上一采样点。 |
+| 移动和缩放 | 左右方向键平移半个视窗。按住 `H` 横向拖动框选，`X` 重置缩放，`Ctrl+U` 撤销，`R` 重做。`Ctrl+T` 适配面板布局并保留横轴范围。 |
+| 切换浏览器 | 在「配置」中切换显示，或按 `Ctrl+H`。焦点在搜索框时仍可正常输入文字。 |
 
 在同一 FourStar SSH/X11 连接上，显示同一个 RAW 文件的前四路信号，每路 1,000,001 点，绘图区宽 760 像素。连续缩放 12 次，计时包含 Tk 画布更新和 X11 同步，每帧再逐条检查四路曲线的坐标确实变化。v0.5.0 的单帧中位数为 571 ms，Rust 版为 105 ms，约快 5.4 倍。网络、显示服务器和数据密度都会影响结果。[X11 对比基准](native/benchmarks/x11_compare.py)
 
@@ -30,7 +40,7 @@ Rust 桌面版支持分屏联动、双游标、计算器、PWL 激励编辑、FF
 | 对比并生成报告 | `waveview-rust -compare checks.rule report.csv --fail-on-diff` |
 | 使用已授权的本机工具生成 WDF | `waveview-rust -c --vendor-local results.raw` |
 
-对照 b04 实际运行原版得到的结果，49 个 Tcl 脚本有 48 个通过逐字或数值容差比较。剩余的 `catalog_eye.tcl` 可完整运行，22 行中有 7 行与 b04 逐字一致；抖动、眼宽和眼罩判定等仍有差异。在实际 Tk 窗口中枚举 ACE 命令，367 个记录在案的名称中注册了 342 个（93.2%），包含 v0.5 验收过的全部 336 个名称。名称覆盖和脚本比对衡量不同的范围。另已验证 Perl 原版回归和 FourStar 上的实际 X11 窗口操作。部分商业 EDA 联动、未覆盖的 SX 属性和旧版专题工作流仍需独立验收。[ACE 接口清点](native/tests/ace_inventory.rs) ·[数值回归](native/tests/ace_reference.rs) · [图形回归](native/tests/ace_gui_reference.rs) · [交互与测量回归](native/tests/ace_graph_metrics.rs)
+对照 b04 实际运行原版得到的结果，49 个 Tcl 脚本有 48 个通过逐字或数值容差比较。剩余的 `catalog_eye.tcl` 可完整运行，22 行中有 7 行与 b04 逐字一致；抖动、眼宽和眼罩判定等仍有差异。在实际 Tk 窗口中枚举 ACE 命令，367 个记录在案的名称中注册了 344 个（93.7%），包含 v0.5 验收过的全部 336 个名称。名称覆盖和脚本比对衡量不同的范围。另已验证 Perl 原版回归和 FourStar 上的实际 X11 窗口操作。部分商业 EDA 联动、未覆盖的 SX 属性和旧版专题工作流仍需独立验收。[ACE 接口清点](native/tests/ace_inventory.rs) ·[数值回归](native/tests/ace_reference.rs) · [图形回归](native/tests/ace_gui_reference.rs) · [交互与测量回归](native/tests/ace_graph_metrics.rs)
 
 在仓库根目录执行以下命令可运行 Rust 测试。第二行需要可用的桌面显示或 Linux 的 Xvfb。通过 `WAVEVIEW_TCL_LIBRARY` 可选择 Tcl 8.6 或 9 的动态库，`WAVEVIEW_WISH` 可选择 Linux 图形终端使用的 wish。
 
@@ -41,7 +51,7 @@ cargo test --release --locked --manifest-path native/Cargo.toml -- --ignored
 
 ## 下载 Rust 预发布版
 
-从 [Rust 0.6.0-alpha.1 发行页](https://github.com/Simon25772/waveview/releases/tag/v0.6.0-alpha.1) 选择平台。macOS 有 Apple 芯片和 Intel 两个包，解压后打开 `Waveform Studio Rust.app`。Windows x64 解压后运行 `waveview-rust.exe`。Linux x86-64 解压后进入目录执行 `./waveview-rust`。macOS 包使用 ad-hoc 签名。
+从 [Rust 0.6.0-alpha.2 发行页](https://github.com/Simon25772/waveview/releases/tag/v0.6.0-alpha.2) 选择平台。macOS 有 Apple 芯片和 Intel 两个包，解压后打开 `Waveform Studio Rust.app`。Windows x64 解压后运行 `waveview-rust.exe`。Linux x86-64 解压后进入目录执行 `./waveview-rust`。macOS 包使用 ad-hoc 签名。
 
 ## 下载和运行 v0.5.0
 

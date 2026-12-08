@@ -149,7 +149,7 @@ mod tests {
     fn desktop_stateye_density_ber_and_opening_on_real_scan() {
         let path =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/stateye-loaded.dat.gz");
-        let Event::Added(pages, _) = process(Job::File(path)).unwrap() else {
+        let Event::Added(pages, _) = process(Job::File(path, true)).unwrap() else {
             panic!()
         };
         let ctx = egui::Context::default();

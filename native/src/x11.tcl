@@ -45,7 +45,7 @@ proc receive {} {
 }
 proc getfile {} {
     set paths [tk_getOpenFile -multiple 1 -title {打开波形或会话}]
-    foreach path $paths {set ::status "正在打开 $path"; request open $path}
+    foreach path $paths {set ::status "正在打开 $path"; request browse_file $path}
 }
 proc savefile {kind ext} {
     set path [tk_getSaveFile -defaultextension $ext]
@@ -57,22 +57,35 @@ proc savefile {kind ext} {
         } else {request $kind $path}
     }
 }
-proc setnames {names selected} {
+proc setnames {names labels selected} {
     set ::names $names
+    set ::signalLabels [expr {[llength $labels] ? $labels : $names}]
     set ::shown $selected
-    populate
 }
 proc populate {} {
+    set box .pane.left.names
+    set selected {}
+    foreach i [browserSignalIds] {dict set selected $i 1}
+    set shown {}
+    foreach i $::shown {dict set shown $i 1}
+    set entries {}
+    set restore {}
     set ::ids {}
-    .pane.left.names delete 0 end
-    set i -1
-    foreach name $::names {
-        incr i
-        if {$::filter ne {} && [string first [string tolower $::filter] [string tolower $name]]<0 && ![string match -nocase $::filter $name]} {continue}
+    set n [llength $::browserMembers]
+    set query [string tolower $::filter]
+    for {set pos 0} {$pos<$n} {incr pos} {
+        set i [lindex $::browserMembers $pos]
+        set name [lindex $::names $i]
+        if {$query ne {} && [string first $query [string tolower $name]]<0 && ![string match -nocase $query $name]} continue
+        if {[dict exists $selected $i]} {lappend restore [llength $::ids]}
         lappend ::ids $i
-        set prefix [expr {[lsearch -exact $::shown $i] >= 0 ? "✓  " : "    "}]
-        .pane.left.names insert end "$prefix$name"
+        lappend entries "[expr {[dict exists $shown $i] ? {✓  } : {    }}][lindex $::signalLabels $i]"
     }
+    set top [lindex [$box yview] 0]
+    $box delete 0 end
+    if {[llength $entries]} {$box insert end {*}$entries}
+    foreach pos $restore {$box selection set $pos}
+    $box yview moveto $top
 }
 proc refreshselected {index} {
     set pos [lsearch -exact $::ids $index]
@@ -80,7 +93,7 @@ proc refreshselected {index} {
     set box .pane.left.names
     set selected [$box curselection]
     set prefix [expr {$index in $::shown ? "✓  " : "    "}]
-    set name [lindex $::names $index]
+    set name [lindex $::signalLabels $index]
     set top [lindex [$box yview] 0]
     $box delete $pos
     $box insert $pos "$prefix$name"
@@ -287,6 +300,12 @@ proc redrawsoon {} {
     set ::redrawtimer [after 25 dimensions]
 }
 proc pick {x which} {request pick $x $which}
+proc stepcursor {direction} {
+    set row [lindex [.pane.left.names curselection] 0]
+    set signal -1
+    if {$row ne {}} {set signal [lindex $::ids $row]}
+    request stepcursor $direction $::active $signal
+}
 proc panstart {x} {set ::dragx $x}
 proc panend {x} {if {[info exists ::dragx]} {request pan [expr {$::dragx-$x}]; unset ::dragx}}
 proc beginframe {title} {
@@ -344,7 +363,6 @@ proc movechoice {dir} {
     set selected [.pane.left.names curselection]
     if {[llength $selected]} {request move [lindex $::ids [lindex $selected 0]] $dir}
 }
-proc setfiles {files active} {.bar.runs configure -values $files; .bar.runs current $active}
 proc network {} {fileevent stdin readable receive; request ready}
 set status {}
 set filter {}
@@ -377,17 +395,23 @@ foreach {label ext} {PNG .png JPEG .jpg BMP .bmp PDF .pdf PostScript .ps} {
 .menu.file add separator
 .menu.file add command -label 退出 -command {destroy .}
 menu .menu.view -tearoff 0
-.menu add cascade -label 视图 -menu .menu.view
+.menu add cascade -label 波形 -menu .menu.view
 .menu.view add command -label {Polar 极坐标…} -command {rfsetup Polar}
 .menu.view add command -label {Smith 圆图…} -command {rfsetup Smith}
 .menu.view add command -label {返回波形坐标} -command {request rf Waveform}
 .menu.view add separator
-.menu.view add command -label 适合窗口 -accelerator F -command {request fit}
-.menu.view add command -label 后退 -accelerator BackSpace -command {request back}
+.menu.view add command -label {重置缩放} -accelerator X -command {request fit}
+.menu.view add command -label {适配所有面板} -accelerator Ctrl+T -command dimensions
+.menu.view add command -label {撤销缩放} -accelerator Ctrl+U -command {request back}
+.menu.view add command -label {重做缩放} -accelerator R -command {request forward}
+.menu.view add command -label {向左平移} -accelerator Left -command {request panstep left}
+.menu.view add command -label {向右平移} -accelerator Right -command {request panstep right}
+.menu.view add separator
+.menu.view add command -label {游标移到前一样点} -accelerator B -command {stepcursor prev}
+.menu.view add command -label {游标移到后一样点} -accelerator F -command {stepcursor next}
 .menu.view add command -label {清除游标} -command {request clear}
 .menu.view add command -label {向上移动信号} -command {movechoice up}
 .menu.view add command -label {向下移动信号} -command {movechoice down}
-.menu.view add checkbutton -label {游标吸附到采样点} -variable snap -command {request snap $snap}
 .menu.view add checkbutton -label {对数横轴} -variable logx -command {request log $logx}
 menu .menu.view.radix -tearoff 0
 .menu.view add cascade -label {总线进制} -menu .menu.view.radix
@@ -397,11 +421,16 @@ foreach {value name} {Binary 二进制 Octal 八进制 Hex 十六进制 Unsigned
 .menu.view add command -label {对比另一个数据页…} -command choosecompare
 .menu.view add command -label {结束对比} -command {request compare off}
 menu .menu.analysis -tearoff 0
-.menu add cascade -label 分析 -menu .menu.analysis
+.menu add cascade -label 工具 -menu .menu.analysis
 .menu.analysis add command -label {统计眼概率图…} -command {request stateye}
 foreach {name op} {PWL激励编辑器 pwl 波形计算器 eq 采样表 samples 区间测量 measure 幅度频谱（FFT） fft 直方图 hist 眼图 eye 微分 deriv 积分 integ} {
     .menu.analysis add command -label $name -command [list analyze $op]
 }
+menu .menu.config -tearoff 0
+.menu add cascade -label 配置 -menu .menu.config
+.menu.config add checkbutton -label {显示波形浏览器} -accelerator Ctrl+H -variable ::browserVisible -command browserShow
+.menu.config add checkbutton -label {游标吸附到采样点} -variable snap -command {request snap $snap}
+bind . <Control-h> {if {[winfo class %W] ni {Entry TEntry Text TCombobox}} {set ::browserVisible [expr {!$::browserVisible}]; browserShow; break}}
 ttk::frame .bar -padding 5
 pack .bar -side top -fill x
 ttk::button .bar.open -text 打开 -command getfile
@@ -412,19 +441,37 @@ ttk::button .bar.back -text 撤销缩放 -command {request back}
 ttk::radiobutton .bar.a -text {游标 A} -variable active -value A
 ttk::radiobutton .bar.b -text B -variable active -value B
 ttk::checkbutton .bar.overlay -text 叠加 -variable overlay -command {request overlay $overlay}
-pack .bar.open .bar.runs .bar.fit .bar.back .bar.a .bar.b .bar.overlay -side left -padx 3
+pack .bar.open .bar.fit .bar.back .bar.a .bar.b .bar.overlay -side left -padx 3
 ttk::panedwindow .pane -orient horizontal
 pack .pane -fill both -expand 1
 ttk::frame .pane.left
+ttk::label .pane.left.fileLabel -text {文件与层级}
+pack .pane.left.fileLabel -anchor w
+ttk::treeview .pane.left.tree -show tree -selectmode browse -height 7
+.pane.left.tree column #0 -width 225 -minwidth 100
+ttk::scrollbar .pane.left.treeScroll -command {.pane.left.tree yview}
+.pane.left.tree configure -yscrollcommand {.pane.left.treeScroll set}
+ttk::frame .pane.left.treeFrame
+pack .pane.left.treeScroll -in .pane.left.treeFrame -side right -fill y
+pack .pane.left.tree -in .pane.left.treeFrame -expand 1 -fill both
+pack .pane.left.treeFrame -fill x
+bind .pane.left.tree <<TreeviewOpen>> browserOpenBranch
+bind .pane.left.tree <<TreeviewSelect>> browserSelected
+ttk::label .pane.left.signalLabel -text {信号列表}
+pack .pane.left.signalLabel -anchor w
 ttk::entry .pane.left.filter -textvariable filter
 pack .pane.left.filter -fill x
 trace add variable filter write {apply {{args} {populate}}}
-listbox .pane.left.names -width 25 -activestyle dotbox -exportselection 0 -yscrollcommand {.pane.left.sb set}
+listbox .pane.left.names -selectmode extended -width 25 -activestyle dotbox -exportselection 0 -yscrollcommand {.pane.left.sb set}
 ttk::scrollbar .pane.left.sb -command {.pane.left.names yview}
 pack .pane.left.sb -side right -fill y
 pack .pane.left.names -fill both -expand 1
-bind .pane.left.names <Double-Button-1> toggle
-bind .pane.left.names <Return> toggle
+bind .pane.left.names <Double-Button-1> {browserPlotSelection; break}
+bind .pane.left.names <Return> {browserPlotSelection; break}
+foreach widget {.pane.left.names .pane.left.tree} {
+    bind $widget <ButtonPress-1> {browserPress %W %x %y}
+    bind $widget <ButtonRelease-1> {browserRelease %X %Y}
+}
 bind .pane.left.names <space> toggle
 canvas .pane.chart -bg #101e27 -highlightthickness 0
 .pane add .pane.left -weight 0
@@ -432,7 +479,16 @@ canvas .pane.chart -bg #101e27 -highlightthickness 0
 ttk::label .status -textvariable status -anchor w -padding 4
 pack .status -side bottom -fill x
 bind .pane.chart <Configure> redrawsoon
-proc dragbegin {x mode} {set ::dragx $x;set ::dragmode $mode}
+set horizontalBox 0
+proc armHorizontalBox {on} {
+    set ::horizontalBox $on
+    .pane.chart configure -cursor [expr {$on ? "crosshair" : ""}]
+}
+proc dragbegin {x mode} {
+    focus .pane.chart
+    set ::dragx $x
+    set ::dragmode [expr {$::horizontalBox ? "box" : $mode}]
+}
 proc dragmove {x} {
     if {[info exists ::dragmode] && $::dragmode eq "box"} {
         .pane.chart delete selection
@@ -449,6 +505,10 @@ proc dragfinish {x y} {
     .pane.chart delete selection
     unset ::dragx ::dragmode
 }
+# Plain waveform keys yield modified chords to the application menu bindings.
+bind .pane.chart <KeyPress-h> {if {!(%s & 0x4c)} {armHorizontalBox 1; break}}
+bind .pane.chart <KeyRelease-h> {if {$::horizontalBox} {armHorizontalBox 0; break}}
+bind .pane.chart <FocusOut> {armHorizontalBox 0}
 bind .pane.chart <ButtonPress-1> {dragbegin %x pan}
 bind .pane.chart <Shift-ButtonPress-1> {dragbegin %x box}
 bind .pane.chart <B1-Motion> {dragmove %x}
@@ -464,6 +524,13 @@ bind . <Control-o> getfile
 bind . <Control-s> {savefile workspace .wvs}
 bind .pane.chart <Double-1> {request fit}
 bind . <BackSpace> {if {[focus] ne ".pane.left.filter"} {request back}}
-bind . <Key-f> {if {[focus] ne ".pane.left.filter"} {request fit}}
+foreach {key command} {
+    <Key-r> {request forward} <Key-x> {request fit}
+    <Left> {request panstep left} <Right> {request panstep right}
+    <Key-f> {stepcursor next} <F9> {stepcursor next} <Key-b> {stepcursor prev}
+} {bind .pane.chart $key "if {!(%s & 0x4c)} {$command; break}"}
+bind .pane.chart <Control-u> {request back; break}
+bind .pane.chart <Control-t> {dimensions; break}
+focus .pane.chart
 wm protocol . WM_DELETE_WINDOW {destroy .}
 after idle network

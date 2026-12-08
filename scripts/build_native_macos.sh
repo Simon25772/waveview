@@ -86,7 +86,7 @@ cat > "$contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>Waveform Studio Rust</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.6.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleVersion</key><string>2</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
@@ -110,7 +110,8 @@ if {!$bundled} {error "unexpected Tk shared library: [info loaded]"}
 sx_exit
 TCL
 env -u WAVEVIEW_TCL_LIBRARY -u TCL_LIBRARY -u TK_LIBRARY WVS_TEST_BUNDLE_LIB="$contents/lib" "$contents/MacOS/waveview-rust" -ace_gui "$work/window.tcl"
-archive="Waveform-Studio-Rust-0.6.0-alpha.1-macOS-$arch.zip"
+release=$("$contents/MacOS/waveview-rust" --version)
+archive="Waveform-Studio-Rust-${release##* }-macOS-$arch.zip"
 ditto -c -k --keepParent --norsrc "$bundle" "$work/$archive"
 mv -f "$work/$archive" "$output/$archive"
 if [ "$arch" != "$(uname -m)" ]; then echo "$output/$archive";exit 0;fi

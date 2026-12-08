@@ -191,7 +191,7 @@ impl Graph {
                             file: source.clone(),
                             name,
                             unit: unit.clone(),
-                            samples: Samples::Loaded(sig),
+                            samples: Samples::Loaded(sig.into()),
                             width: 1,
                             alias: String::new(),
                             imag: None,

@@ -378,7 +378,34 @@ fn inverse<'a>(op: &str, w: Input, args: &[Value]) -> Calc<'a> {
     }
     let step = real_arg(args, 2, None)?;
     let bb = boolean(args, 3)?;
-    if end < start || step <= 0.0 || args.len() > 4 {
+    if args.len() > 4 {
+        return Err("too many inverse series arguments".into());
+    }
+    let (x, y) = series(w, start, end, step, bb)?;
+    Ok(from_real(x, y, "s"))
+}
+
+pub(in crate::ace) fn time_domain(
+    source: Value<'_>,
+    start: f64,
+    end: f64,
+    step: f64,
+) -> Result<(Vec<f64>, Vec<f64>), String> {
+    let w = Input::new(source)?;
+    if w.im.is_none() {
+        return Err("time-domain conversion requires a complex spectrum".into());
+    }
+    series(w, start, end, step, false)
+}
+
+fn series(
+    w: Input,
+    start: f64,
+    end: f64,
+    step: f64,
+    bb: bool,
+) -> Result<(Vec<f64>, Vec<f64>), String> {
+    if end < start || step <= 0.0 {
         return Err("invalid inverse series range".into());
     }
     let n = count(((end - start) / step).floor() + 1.0, 1, 1_000_001)?;
@@ -408,5 +435,5 @@ fn inverse<'a>(op: &str, w: Input, args: &[Value]) -> Calc<'a> {
             }
         })
         .collect();
-    Ok(from_real(x, y, "s"))
+    Ok((x, y))
 }

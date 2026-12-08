@@ -1,5 +1,6 @@
 mod ace;
 mod analysis;
+mod browser;
 mod compare;
 mod demo;
 mod export;

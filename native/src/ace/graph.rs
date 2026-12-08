@@ -5,6 +5,7 @@ mod eye_view;
 mod notes;
 mod panel_tools;
 mod readout;
+pub(super) use readout::engineering;
 mod rf;
 mod scene;
 mod sx;
@@ -291,7 +292,8 @@ fn rgb(raw: &str) -> Result<[u8; 3], String> {
         .map_err(|_| "expected three RGB components".into())
 }
 impl Graph {
-    pub(super) fn data_reloaded(&mut self) {
+    pub(super) fn data_reloaded(&mut self, changed: &std::collections::HashSet<String>) {
+        self.indices.retain(|wave, _| !changed.contains(wave));
         self.version += 1;
     }
     pub(super) fn new() -> Self {
@@ -342,6 +344,9 @@ impl Graph {
         self.panels
             .get(k)
             .ok_or_else(|| format!("unknown panel {k}"))
+    }
+    pub(super) fn has_line(&self, k: &str) -> bool {
+        self.lines.contains_key(k)
     }
     fn line(&self, k: &str) -> Result<&Line, String> {
         self.lines.get(k).ok_or_else(|| format!("unknown line {k}"))

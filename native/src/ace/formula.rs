@@ -7,6 +7,7 @@ pub(super) mod digital;
 mod power;
 mod radio;
 mod spectral;
+pub(super) use spectral::time_domain;
 mod sweep;
 mod timing;
 use super::{number, Wave};

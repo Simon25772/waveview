@@ -14,6 +14,7 @@ use std::{
     process::{Command, Stdio},
 };
 
+mod browser;
 mod pwl;
 mod stateye;
 
@@ -59,7 +60,15 @@ fn decode(field: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct Viewport {
+    range: [f64; 2],
+    radius: Option<f64>,
+}
+
 struct Plot {
+    hierarchy: crate::browser::Hierarchy,
+    scope: usize,
     data: Arc<Dataset>,
     path: Option<PathBuf>,
     derivation: Option<Derivation>,
@@ -68,7 +77,8 @@ struct Plot {
     full: [f64; 2],
     range: [f64; 2],
     cursors: [Option<f64>; 2],
-    history: Vec<[f64; 2]>,
+    history: Vec<Viewport>,
+    redo: Vec<Viewport>,
     rf: Option<RfView>,
     overlay: bool,
     log_x: bool,
@@ -96,6 +106,8 @@ impl Plot {
         };
         let len = data.signals.len();
         Self {
+            hierarchy: crate::browser::Hierarchy::new(&data.signals),
+            scope: 0,
             data,
             path,
             derivation: None,
@@ -105,19 +117,54 @@ impl Plot {
             range: full,
             cursors: [None, None],
             history: Vec::new(),
+            redo: Vec::new(),
             rf: None,
             overlay: false,
             log_x: false,
             radix: Radix::Binary,
         }
     }
-    fn change_range(&mut self, new: [f64; 2]) {
-        if new[0] < new[1] && new.iter().all(|v| v.is_finite()) && self.range != new {
+    fn viewport(&self) -> Viewport {
+        Viewport {
+            range: self.range,
+            radius: self.rf.as_ref().and_then(|rf| rf.radius),
+        }
+    }
+    fn restore_viewport(&mut self, view: Viewport) {
+        self.range = view.range;
+        if let Some(rf) = &mut self.rf {
+            rf.radius = view.radius;
+        }
+    }
+    fn change_viewport(&mut self, new: Viewport) {
+        if new.range[0] < new.range[1]
+            && new.range.iter().all(|v| v.is_finite())
+            && self.viewport() != new
+        {
             if self.history.len() == 64 {
                 self.history.remove(0);
             }
-            self.history.push(self.range);
-            self.range = new;
+            self.history.push(self.viewport());
+            self.redo.clear();
+            self.restore_viewport(new);
+        }
+    }
+    fn change_range(&mut self, range: [f64; 2]) {
+        self.change_viewport(Viewport {
+            range,
+            ..self.viewport()
+        });
+    }
+    fn navigate_history(&mut self, back: bool) {
+        let current = self.viewport();
+        let (from, to) = if back {
+            (&mut self.history, &mut self.redo)
+        } else {
+            (&mut self.redo, &mut self.history)
+        };
+        if let Some(previous) = from.pop() {
+            to.push(current);
+            self.restore_viewport(previous);
         }
     }
     fn tab(&self) -> Tab {
@@ -328,12 +375,15 @@ impl Viewer {
     }
     fn lists(&self, out: &mut String) {
         let p = &self.plots[self.active];
-        let files = self
-            .plots
-            .iter()
-            .map(|r| text(&r.data.name))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let files = crate::browser::file_labels(
+            self.plots
+                .iter()
+                .map(|p| (p.path.as_deref(), p.data.name.as_str())),
+        )
+        .iter()
+        .map(|name| text(name))
+        .collect::<Vec<_>>()
+        .join(" ");
         let names = p
             .data
             .signals
@@ -341,6 +391,16 @@ impl Viewer {
             .map(|s| text(&s.name))
             .collect::<Vec<_>>()
             .join(" ");
+        let leaves = if p.data.signals.iter().all(|s| !s.name.contains(['.', '/'])) {
+            String::new()
+        } else {
+            p.data
+                .signals
+                .iter()
+                .map(|s| text(&crate::browser::leaf_name(&s.name)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
         let ids = p
             .shown
             .iter()
@@ -349,11 +409,12 @@ impl Viewer {
             .join(" ");
         writeln!(
             out,
-            "setfiles [list {files}] {};setnames [list {names}] {{{ids}}};set ::overlay {}",
+            "setfiles [list {files}] {};setnames [list {names}] [list {leaves}] {{{ids}}};set ::overlay {}",
             self.active,
             u8::from(p.overlay)
         )
         .unwrap();
+        p.browser_tree(out);
         if let Some(rf) = &p.rf {
             let ids = rf
                 .resolve(&p.data)
@@ -464,6 +525,16 @@ impl Viewer {
             .unwrap();
         }
         let shown = &plot.shown;
+        if shown.is_empty() {
+            writeln!(
+                out,
+                "label {:.0} {:.0} {} #a9bdce center",
+                LEFT + pw / 2.,
+                (top + bottom) / 2.,
+                text("双击信号，或从浏览器拖入波形")
+            )
+            .unwrap();
+        }
         let mut overall = (f64::INFINITY, f64::NEG_INFINITY);
         for &i in shown {
             let s = &plot.data.signals[i];
@@ -648,9 +719,72 @@ impl Viewer {
             "console" => {
                 crate::ace::open_console_window(self.plots[self.active].path.as_deref())?;
             }
-            "open" => {
-                self.open(Path::new(arg(1)?))?;
+            "open" | "browse_file" => {
+                let path = Path::new(arg(1)?);
+                let first = self.plots.len();
+                self.open(path)?;
+                if args[0] == "browse_file" && !session::is_session(path) {
+                    for plot in &mut self.plots[first..] {
+                        plot.shown.clear();
+                    }
+                }
                 self.lists(out);
+            }
+            "browse_scope" | "plot_scope" | "plot_signals" => {
+                let file: usize = arg(1)?.parse().map_err(|_| "invalid file")?;
+                let plot = self.plots.get_mut(file).ok_or("invalid file")?;
+                let changed_file = self.active != file;
+                if args[0] == "plot_signals" {
+                    let added = args[2..]
+                        .iter()
+                        .map(|s| {
+                            s.parse::<usize>()
+                                .ok()
+                                .filter(|&i| i < plot.data.signals.len())
+                                .ok_or("invalid signal")
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let mut plotted = plot
+                        .shown
+                        .iter()
+                        .copied()
+                        .collect::<std::collections::HashSet<_>>();
+                    plot.shown
+                        .extend(added.into_iter().filter(|i| plotted.insert(*i)));
+                } else {
+                    let scope: usize = arg(2)?.parse().map_err(|_| "invalid scope")?;
+                    if scope >= plot.hierarchy.scopes.len() {
+                        return Err("invalid scope".into());
+                    }
+                    plot.scope = scope;
+                    if args[0] == "plot_scope" {
+                        let mut plotted = plot
+                            .shown
+                            .iter()
+                            .copied()
+                            .collect::<std::collections::HashSet<_>>();
+                        plot.shown.extend(
+                            plot.hierarchy
+                                .dragged_signals(scope)
+                                .filter(|&i| plotted.insert(i)),
+                        );
+                    }
+                }
+                self.active = file;
+                if changed_file {
+                    self.lists(out);
+                } else if args[0] == "browse_scope" {
+                    plot.browser_members(out);
+                    return Ok(());
+                } else {
+                    let ids = plot
+                        .shown
+                        .iter()
+                        .map(usize::to_string)
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    writeln!(out, "set ::shown {{{ids}}}; populate").unwrap();
+                }
             }
             "run" => {
                 let i: usize = arg(1)?.parse().map_err(|_| "invalid run")?;
@@ -706,6 +840,8 @@ impl Viewer {
                     view.resolve(&p.data)?;
                     p.rf = Some(view);
                 }
+                p.history.clear();
+                p.redo.clear();
                 self.lists(out);
             }
             "draw" => {
@@ -909,11 +1045,6 @@ impl Viewer {
                         )?;
                         p.cursors[usize::from(arg(3)? == "B")] = chart.nearest(num(1)?, num(2)?);
                     }
-                    "fit" if p.rf.is_some() => {
-                        p.rf.as_mut().unwrap().radius = None;
-                        writeln!(out, "set ::rfradius auto").unwrap();
-                        p.change_range(p.full);
-                    }
                     "zoom" if p.rf.is_some() => {
                         let view = p.rf.as_ref().unwrap();
                         let chart = crate::export::RfChart::new(
@@ -925,11 +1056,14 @@ impl Viewer {
                         )?;
                         let radius = chart.radius * num(2)?;
                         if radius.is_finite() && radius > 0. {
-                            p.rf.as_mut().unwrap().radius = Some(radius);
+                            p.change_viewport(Viewport {
+                                range: p.range,
+                                radius: Some(radius),
+                            });
                             writeln!(out, "set ::rfradius {radius}").unwrap();
                         }
                     }
-                    "pan" | "box" | "pick" if p.rf.is_some() => return Ok(()),
+                    "pan" | "panstep" | "box" | "pick" if p.rf.is_some() => return Ok(()),
                     "toggle" => {
                         let i: usize = arg(1)?.parse().map_err(|_| "invalid signal")?;
                         if i >= p.data.signals.len() {
@@ -988,7 +1122,15 @@ impl Viewer {
                         };
                         p.shown.swap(j, dest);
                     }
-                    "fit" => p.change_range(p.full),
+                    "fit" => {
+                        p.change_viewport(Viewport {
+                            range: p.full,
+                            radius: None,
+                        });
+                        if p.rf.is_some() {
+                            writeln!(out, "set ::rfradius auto").unwrap();
+                        }
+                    }
                     "box" => {
                         let x = loc(num(1)?);
                         let y = loc(num(2)?);
@@ -998,9 +1140,41 @@ impl Viewer {
                         let range = [num(1)?, num(2)?];
                         p.change_range(range);
                     }
-                    "back" => {
-                        if let Some(last) = p.history.pop() {
-                            p.range = last;
+                    "back" | "forward" => {
+                        p.navigate_history(op == "back");
+                        if let Some(rf) = &p.rf {
+                            writeln!(
+                                out,
+                                "set ::rfradius {}",
+                                rf.radius.map_or_else(|| "auto".into(), |v| v.to_string())
+                            )
+                            .unwrap();
+                        }
+                    }
+                    "stepcursor" => {
+                        let forward = arg(1)? == "next";
+                        let marker = usize::from(arg(2)? == "B");
+                        let selected = arg(3)?
+                            .parse::<usize>()
+                            .ok()
+                            .filter(|i| p.shown.contains(i));
+                        let Some(i) = selected.or_else(|| p.shown.first().copied()) else {
+                            return Ok(());
+                        };
+                        let start = p.cursors[marker].unwrap_or(if forward { a } else { b });
+                        if let Some(x) =
+                            crate::render::adjacent_sample(&p.data.signals[i].x, start, forward)
+                        {
+                            p.cursors[marker] = Some(x);
+                            if x < a || x > b {
+                                let center = axis.fraction(x);
+                                p.change_range([axis.at(center - 0.5), axis.at(center + 0.5)]);
+                            } else {
+                                *redraw = (*redraw).max(Redraw::Cursors);
+                                return Ok(());
+                            }
+                        } else {
+                            return Ok(());
                         }
                     }
                     "clear" => p.cursors = [None, None],
@@ -1013,8 +1187,16 @@ impl Viewer {
                             axis.at(center + (1. - center) * k),
                         ]);
                     }
-                    "pan" => {
-                        let d = num(1)? / width;
+                    "pan" | "panstep" => {
+                        let d = if op == "pan" {
+                            num(1)? / width
+                        } else {
+                            match arg(1)? {
+                                "left" => -0.5,
+                                "right" => 0.5,
+                                _ => return Err("invalid pan direction".into()),
+                            }
+                        };
                         p.change_range([axis.at(d), axis.at(1. + d)]);
                     }
                     "pick" => {
@@ -1118,7 +1300,8 @@ pub fn run(paths: Vec<PathBuf>) -> Result<(), String> {
         .tempfile()
         .map_err(|e| e.to_string())?;
     script
-        .write_all(include_bytes!("x11.tcl"))
+        .write_all(include_bytes!("x11/browser.tcl"))
+        .and_then(|_| script.write_all(include_bytes!("x11.tcl")))
         .map_err(|e| e.to_string())?;
     script.flush().map_err(|e| e.to_string())?;
     let wish = std::env::var_os("WAVEVIEW_WISH").unwrap_or_else(|| "wish".into());

@@ -3,6 +3,16 @@ use crate::io::{Signal, Values};
 
 const BLOCK: usize = 64;
 
+/// Adjacent distinct time on a nondecreasing sample grid, including repeated edge times.
+pub fn adjacent_sample(grid: &[f64], from: f64, forward: bool) -> Option<f64> {
+    let index = if forward {
+        grid.partition_point(|&x| x <= from)
+    } else {
+        grid.partition_point(|&x| x < from).checked_sub(1)?
+    };
+    grid.get(index).copied()
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Point {
     pub x: f64,

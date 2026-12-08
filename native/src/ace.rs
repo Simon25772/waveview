@@ -453,7 +453,7 @@ struct File {
     waves: Vec<String>,
 }
 enum Samples {
-    Loaded(Signal),
+    Loaded(std::rc::Rc<Signal>),
     Analog(Vec<f64>, Vec<f64>),
     Logic(Vec<f64>, Vec<String>),
 }
@@ -718,7 +718,7 @@ impl State {
                                 s.name.clone()
                             },
                             unit: data.unit.clone(),
-                            samples: Samples::Loaded(s),
+                            samples: Samples::Loaded(s.into()),
                             width,
                             alias: String::new(),
                             imag: None,
@@ -759,10 +759,16 @@ impl State {
     }
     fn close(&mut self, f: &str) -> Answer {
         let file = self.files.remove(f).ok_or("invalid file handle")?;
+        let mut closed = file.waves;
+        let extracted: Vec<_> = closed
+            .iter()
+            .filter_map(|w| self.results.members.remove(w))
+            .collect();
+        closed.extend(extracted);
         if let Some(graph) = &mut self.graph {
-            graph.detach_waves(&file.waves);
+            graph.detach_waves(&closed);
         }
-        for w in &file.waves {
+        for w in &closed {
             self.results.remove_wave(w);
             self.waves.remove(w);
         }
@@ -785,9 +791,12 @@ impl State {
         self.files.get(f).ok_or_else(|| format!("unknown file {f}"))
     }
     fn find(&self, file: &File, name: &str) -> String {
-        file.waves
-            .iter()
-            .find(|w| self.waves[*w].name == name)
+        let exact = |n: &str| file.waves.iter().find(|w| self.waves[*w].name == n);
+        exact(name)
+            .or_else(|| {
+                let base = name.strip_prefix("S-Par.").unwrap_or(name);
+                exact(&format!("{base} · Re"))
+            })
             .cloned()
             .unwrap_or(NULL.into())
     }
@@ -1059,7 +1068,7 @@ impl State {
                     .map_or(file.title.as_str(), |f| &f.title);
                 let source = siblings.flat_map(|f| f.waves.iter()).filter_map(|id| {
                     match &self.waves[id].samples {
-                        Samples::Loaded(s) => Some(s),
+                        Samples::Loaded(s) => Some(s.as_ref()),
                         _ => None,
                     }
                 });
@@ -1162,25 +1171,7 @@ impl State {
         im: Option<Vec<f64>>,
     ) -> Answer {
         if let Some(f) = self.current.clone() {
-            let id = self.handle("wave");
-            self.waves.insert(
-                id.clone(),
-                Wave {
-                    file: f.clone(),
-                    name: name.into(),
-                    unit,
-                    samples,
-                    width,
-                    alias: String::new(),
-                    imag: im,
-                    direct_complex: false,
-                    yunit: None,
-                    attributes: Default::default(),
-                    cache: Default::default(),
-                },
-            );
-            self.files.get_mut(&f).unwrap().waves.push(id.clone());
-            Ok(id)
+            Ok(self.publish_in(f, name, unit, samples, width, im))
         } else {
             let id = self.create(name, "real", "1")?;
             let wave = self.waves.get_mut(&id).unwrap();
@@ -1191,6 +1182,35 @@ impl State {
             wave.width = width;
             Ok(id)
         }
+    }
+    fn publish_in(
+        &mut self,
+        file: String,
+        name: &str,
+        unit: String,
+        samples: Samples,
+        width: usize,
+        imag: Option<Vec<f64>>,
+    ) -> String {
+        let id = self.handle("wave");
+        self.files.get_mut(&file).unwrap().waves.push(id.clone());
+        self.waves.insert(
+            id.clone(),
+            Wave {
+                file,
+                name: name.into(),
+                unit,
+                samples,
+                width,
+                alias: String::new(),
+                imag,
+                direct_complex: false,
+                yunit: None,
+                attributes: Default::default(),
+                cache: Default::default(),
+            },
+        );
+        id
     }
     fn resolve_waves(&self, names: &str) -> Result<Vec<String>, String> {
         if let Some(rows) = self.families.get(names) {
@@ -1341,23 +1361,6 @@ impl State {
                 .position(|s| s == f)
                 .ok_or("unknown file")?
                 .to_string()),
-            ["sx_get_num_sweeps", f] => {
-                self.file(f)?;
-                Ok(self.sweep_members(f).len().to_string())
-            }
-            ["sx_get_sweep_parameters", f] => Ok(list(
-                Self::sweep_params(self.file(f)?).into_iter().map(|p| p.0),
-            )),
-            ["sx_get_sweep_conditions", f] => {
-                self.file(f)?;
-                Ok(list(self.sweep_members(f).iter().map(|id| {
-                    list(
-                        Self::sweep_params(&self.files[*id])
-                            .into_iter()
-                            .map(|p| p.1.to_string()),
-                    )
-                })))
-            }
             ["sx_first_wave", f] => Ok(self
                 .files
                 .get(*f)

@@ -37,6 +37,7 @@ pub struct Chart {
     drag: Option<Drag>,
     last_click: Option<Pos2>,
     context_row: Option<usize>,
+    canvas_id: Option<egui::Id>,
     pub marker: usize,
     pub snap: bool,
 }
@@ -47,7 +48,60 @@ impl Chart {
         self.rf = Default::default();
         self.last_click = None;
         self.context_row = None;
+        self.canvas_id = None;
         self.drag = None;
+    }
+    pub fn has_keyboard_focus(&self, ctx: &egui::Context) -> bool {
+        self.canvas_id
+            .is_some_and(|id| ctx.memory(|m| m.has_focus(id)))
+    }
+    fn navigation(&self, ui: &egui::Ui, p: &mut Page, canvas: &egui::Response) {
+        if !canvas.has_focus() && (!canvas.hovered() || ui.ctx().wants_keyboard_input()) {
+            return;
+        }
+        use egui::Key;
+        let previous_fit = p.fit_rows;
+        ui.input_mut(|input| {
+            input.events.retain(|event| {
+                let egui::Event::Key {
+                    key,
+                    pressed,
+                    modifiers,
+                    ..
+                } = event
+                else {
+                    return true;
+                };
+                let ctrl =
+                    modifiers.ctrl && !modifiers.alt && !modifiers.shift && !modifiers.mac_cmd;
+                if ctrl && *pressed {
+                    match key {
+                        Key::U => p.step_history(true),
+                        Key::T => p.fit_rows = true,
+                        _ => return true,
+                    }
+                } else if modifiers.is_none() {
+                    match (key, pressed) {
+                        (Key::R, true) => p.step_history(false),
+                        (Key::X, true) | (Key::I, false) => p.fit(),
+                        (Key::F | Key::F9, true) => p.jump_cursor(self.marker, true),
+                        (Key::B, true) => p.jump_cursor(self.marker, false),
+                        (Key::ArrowLeft | Key::ArrowRight, true) => {
+                            let fraction = if *key == Key::ArrowRight { 0.5 } else { -0.5 };
+                            let axis = p.axis();
+                            p.set_range([axis.at(fraction), axis.at(1. + fraction)]);
+                        }
+                        _ => return true,
+                    }
+                } else {
+                    return true;
+                }
+                false
+            });
+        });
+        if p.fit_rows != previous_fit {
+            ui.ctx().request_repaint();
+        }
     }
     fn place(&self, p: &mut Page, marker: usize, mut x: f64, row: Option<usize>) {
         if self.snap {
@@ -94,13 +148,19 @@ impl Chart {
             }
         }
         let rows = if p.overlay { 1 } else { p.shown.len().max(1) };
-        let height = full.y.max(95. * rows as f32 + 34.);
+        let min_row_height = if p.fit_rows { 24. } else { 95. };
+        let height = full.y.max(min_row_height * rows as f32 + 34.);
         egui::ScrollArea::vertical()
             .id_salt("signal_rows")
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 let (response, painter) = ui
                     .allocate_painter(vec2(ui.available_width(), height), Sense::click_and_drag());
+                self.canvas_id = Some(response.id);
+                if response.clicked() || response.drag_started() {
+                    response.request_focus();
+                }
+                self.navigation(ui, p, &response);
                 let rect = response.rect;
                 let bottom = rect.bottom() - 28.;
                 let plot = Rect::from_min_max(
@@ -471,7 +531,7 @@ impl Chart {
                         .input(|i| i.pointer.press_origin())
                         .filter(|p| plot.contains(*p))
                     {
-                        self.drag = if ui.input(|i| i.modifiers.shift) {
+                        self.drag = if ui.input(|i| i.modifiers.shift || i.key_down(egui::Key::H)) {
                             Some(Drag::Box(to_x(origin.x)))
                         } else if let Some(i) = p
                             .cursors

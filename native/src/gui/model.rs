@@ -16,7 +16,7 @@ pub struct Run {
     pub source: Option<PathBuf>,
     pub span: [f64; 2],
     pub positive: Option<[f64; 2]>,
-    pub scopes: Vec<String>,
+    pub hierarchy: crate::browser::Hierarchy,
     pub logic_widths: Vec<usize>,
     pub names: Vec<String>,
 }
@@ -33,8 +33,7 @@ impl Run {
         let mut lo = f64::INFINITY;
         let mut hi = f64::NEG_INFINITY;
         let mut first_positive = f64::INFINITY;
-        let mut scope_names = Vec::new();
-        let mut scope_ids = HashMap::<String, usize>::new();
+        let hierarchy = crate::browser::Hierarchy::new(&data.signals);
         let mut logic_widths = Vec::new();
         let mut names = Vec::new();
         for s in &data.signals {
@@ -46,20 +45,6 @@ impl Run {
             }
             if let Some(&x) = s.x.last() {
                 hi = hi.max(x)
-            }
-            let mut add_scope = |scope: &str| {
-                if !scope_ids.contains_key(scope) {
-                    scope_ids.insert(scope.to_string(), scope_names.len());
-                    scope_names.push(scope.to_string());
-                }
-            };
-            let mut nested = false;
-            for (end, _) in s.name.match_indices(['.', '/']) {
-                add_scope(&s.name[..end]);
-                nested = true;
-            }
-            if !nested {
-                add_scope("");
             }
             logic_widths.push(match &s.y {
                 Values::Analog(_) => 0,
@@ -75,7 +60,6 @@ impl Run {
         } else {
             [0., 1.]
         };
-        scope_names.sort_unstable();
         let indexes = data.signals.iter().map(TraceIndex::new).collect();
         Arc::new(Self {
             data,
@@ -84,7 +68,7 @@ impl Run {
             source,
             span,
             positive: (first_positive < hi).then_some([first_positive, hi]),
-            scopes: scope_names,
+            hierarchy,
             logic_widths,
             names,
         })
@@ -99,6 +83,7 @@ pub struct Page {
     pub range: [f64; 2],
     pub cursors: [Option<f64>; 2],
     pub overlay: bool,
+    pub fit_rows: bool,
     pub rf: Option<session::RfView>,
     pub log_x: bool,
     pub radix: Radix,
@@ -118,6 +103,7 @@ impl Page {
             range,
             cursors: [None, None],
             overlay: false,
+            fit_rows: false,
             rf: None,
             log_x: false,
             radix: Radix::Binary,
@@ -231,6 +217,28 @@ impl Page {
     pub fn zoom(&mut self, frac: f64, k: f64) {
         let axis = self.axis();
         self.set_range([axis.at(frac * (1. - k)), axis.at(frac + (1. - frac) * k)]);
+    }
+    pub fn jump_cursor(&mut self, marker: usize, forward: bool) {
+        let signal = self
+            .highlight
+            .filter(|id| self.shown.contains(id))
+            .or_else(|| self.shown.first().copied());
+        let Some(signal) = signal else { return };
+        let start = self.cursors[marker].unwrap_or(self.range[usize::from(!forward)]);
+        let Some(x) =
+            crate::render::adjacent_sample(&self.run.data.signals[signal].x, start, forward)
+        else {
+            return;
+        };
+        self.cursors[marker] = Some(x);
+        if x < self.range[0] || x > self.range[1] {
+            if x <= 0. {
+                self.log_x = false;
+            }
+            let axis = self.axis();
+            let center = axis.fraction(x);
+            self.set_range([axis.at(center - 0.5), axis.at(center + 0.5)]);
+        }
     }
     pub fn step_history(&mut self, back: bool) {
         let (src, dst) = if back {

@@ -1,7 +1,10 @@
 use super::{general, number, Answer, Graph, Measure, State};
 use crate::analysis::{self, eye::EyeInput};
 pub(super) fn eng(v: f64) -> String {
-    let plain = general(v, 3);
+    engineering(v, 3)
+}
+pub(in crate::ace) fn engineering(v: f64, precision: usize) -> String {
+    let plain = general(v, precision);
     let value = plain.parse::<f64>().unwrap_or(v);
     if !value.is_finite() || value == 0. {
         return plain;
@@ -20,7 +23,10 @@ pub(super) fn eng(v: f64) -> String {
         4 => "T",
         _ => return plain,
     };
-    format!("{}{suffix}", general(value / 10f64.powi(3 * exponent), 3))
+    format!(
+        "{}{suffix}",
+        general(value / 10f64.powi(3 * exponent), precision)
+    )
 }
 impl Graph {
     pub(super) fn readout(&self, s: &State, m: &Measure) -> Answer {

@@ -1,71 +1,145 @@
 use super::*;
+use std::{collections::HashSet, sync::Weak};
+
+#[derive(Default)]
+pub(super) struct BrowserTree {
+    runs: Vec<Weak<Run>>,
+    labels: Vec<String>,
+    expanded: HashSet<(usize, usize)>,
+    rows: Vec<(usize, usize, usize)>,
+    active: Option<usize>,
+    last_signal_click: Option<(usize, f64)>,
+    dirty: bool,
+}
+
+impl BrowserTree {
+    fn update(&mut self, pages: &[Page], active: usize) {
+        if self.runs.len() != pages.len()
+            || self
+                .runs
+                .iter()
+                .zip(pages)
+                .any(|(old, page)| old.as_ptr() != Arc::as_ptr(&page.run))
+        {
+            self.expanded.retain(|&(file, _)| {
+                self.runs
+                    .get(file)
+                    .zip(pages.get(file))
+                    .is_some_and(|(old, page)| old.as_ptr() == Arc::as_ptr(&page.run))
+            });
+            self.runs = pages.iter().map(|p| Arc::downgrade(&p.run)).collect();
+            self.labels = crate::browser::file_labels(
+                pages
+                    .iter()
+                    .map(|p| (p.run.source.as_deref(), p.run.data.name.as_str())),
+            );
+            self.active = None;
+            self.dirty = true;
+        }
+        if self.active != Some(active) {
+            self.active = Some(active);
+            self.last_signal_click = None;
+            self.expanded.insert((active, 0));
+            self.dirty = true;
+        }
+        if self.dirty {
+            self.rows.clear();
+            for (file, page) in pages.iter().enumerate() {
+                let tree = &page.run.hierarchy;
+                let mut stack = vec![(0, 0)];
+                while let Some((scope, depth)) = stack.pop() {
+                    self.rows.push((file, scope, depth));
+                    if self.expanded.contains(&(file, scope)) {
+                        stack.extend(
+                            tree.scopes[scope]
+                                .children
+                                .iter()
+                                .rev()
+                                .map(|&id| (id, depth + 1)),
+                        );
+                    }
+                }
+            }
+            self.dirty = false;
+        }
+    }
+}
 
 impl App {
+    fn hierarchy_view(&mut self, ui: &mut egui::Ui) {
+        self.browser_tree.update(&self.pages, self.active);
+        let mut chosen = None;
+        ui.strong("文件与层级");
+        egui::ScrollArea::vertical()
+            .id_salt("file_hierarchy")
+            .max_height((ui.available_height() * 0.34).clamp(62., 220.))
+            .show_rows(ui, 21., self.browser_tree.rows.len(), |ui, rows| {
+                for row in rows {
+                    let (file, scope, depth) = self.browser_tree.rows[row];
+                    let page = &self.pages[file];
+                    let node = &page.run.hierarchy.scopes[scope];
+                    ui.horizontal(|ui| {
+                        ui.add_space((depth.min(12) * 12) as f32);
+                        let key = (file, scope);
+                        if node.children.is_empty() {
+                            ui.add_space(16.);
+                        } else {
+                            let open = self.browser_tree.expanded.contains(&key);
+                            if ui.small_button(if open { "▾" } else { "▸" }).clicked() {
+                                if open {
+                                    self.browser_tree.expanded.remove(&key);
+                                } else {
+                                    self.browser_tree.expanded.insert(key);
+                                }
+                                self.browser_tree.dirty = true;
+                            }
+                        }
+                        let label = if scope == 0 {
+                            &self.browser_tree.labels[file]
+                        } else {
+                            &node.label
+                        };
+                        let response = ui.add(
+                            egui::Button::new(label)
+                                .selected(file == self.active && self.scope.unwrap_or(0) == scope)
+                                .frame(false)
+                                .sense(egui::Sense::click_and_drag()),
+                        );
+                        if response.clicked() || response.drag_started() {
+                            chosen = Some((file, scope));
+                        }
+                        if response.drag_started() {
+                            let ids: Vec<usize> =
+                                page.run.hierarchy.dragged_signals(scope).collect();
+                            response.dnd_set_drag_payload((Arc::as_ptr(&page.run) as usize, ids));
+                        }
+                    });
+                }
+            });
+        if let Some((file, scope)) = chosen {
+            if file != self.active {
+                self.select_page(file);
+            }
+            let next = (scope != 0).then_some(scope);
+            if next != self.scope {
+                self.scope = next;
+                self.browser_tree.last_signal_click = None;
+                self.refresh_filter = true;
+                self.highlighted.clear();
+                self.anchor = None;
+            }
+        }
+    }
     pub(super) fn tree(&mut self, ctx: &egui::Context) {
         egui::SidePanel::left("browser")
             .default_width(242.)
             .min_width(165.)
             .resizable(true)
             .show(ctx, |ui| {
-                ui.small("数据集");
-                let mut chosen = self.active;
-                let short = |p: &Page| match &p.run.source {
-                    Some(path)
-                        if path
-                            .file_name()
-                            .is_some_and(|x| x == p.run.data.name.as_str()) =>
-                    {
-                        p.run.data.name.clone()
-                    }
-                    Some(path) => format!(
-                        "{} · {}",
-                        path.file_name().unwrap_or_default().to_string_lossy(),
-                        p.run.data.name
-                    ),
-                    None => p.run.data.name.clone(),
-                };
-                egui::ComboBox::from_id_salt("datasets")
-                    .width(ui.available_width())
-                    .selected_text(short(&self.pages[self.active]))
-                    .show_ui(ui, |ui| {
-                        for (i, p) in self.pages.iter().enumerate() {
-                            ui.selectable_value(
-                                &mut chosen,
-                                i,
-                                format!("{} · {}", i + 1, short(p)),
-                            );
-                        }
-                    });
-                if chosen != self.active {
-                    self.select_page(chosen);
-                }
+                self.hierarchy_view(ui);
+                ui.separator();
+                ui.strong("信号列表");
                 let p = &mut self.pages[self.active];
-                ui.add_space(6.);
-                let mut scope = self.scope;
-                let label = scope
-                    .and_then(|i| p.run.scopes.get(i))
-                    .map_or("全部层级", |s| {
-                        if s.is_empty() {
-                            "顶层"
-                        } else {
-                            s.as_str()
-                        }
-                    });
-                egui::ComboBox::from_id_salt("scopes")
-                    .width(ui.available_width())
-                    .selected_text(label)
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut scope, None, "全部层级");
-                        for (i, s) in p.run.scopes.iter().enumerate() {
-                            ui.selectable_value(
-                                &mut scope,
-                                Some(i),
-                                if s.is_empty() { "顶层" } else { s },
-                            );
-                        }
-                    });
-                self.refresh_filter |= scope != self.scope;
-                self.scope = scope;
                 self.refresh_filter |= ui
                     .add(
                         egui::TextEdit::singleline(&mut self.search)
@@ -80,21 +154,15 @@ impl App {
                     } else {
                         None
                     };
-                    let scope = self.scope.map(|i| p.run.scopes[i].as_str());
-                    self.filtered = (0..p.run.data.signals.len())
+                    self.filtered = p.run.hierarchy.scopes[self.scope.unwrap_or(0)]
+                        .signals
+                        .iter()
+                        .copied()
                         .filter(|&i| {
-                            let name = &p.run.data.signals[i].name;
-                            scope.is_none_or(|s| {
-                                if s.is_empty() {
-                                    !name.contains(['.', '/'])
-                                } else {
-                                    name.strip_prefix(s)
-                                        .is_some_and(|suffix| suffix.starts_with(['.', '/']))
-                                }
-                            }) && (p.run.names[i].contains(&q)
+                            p.run.names[i].contains(&q)
                                 || pattern
                                     .as_ref()
-                                    .is_some_and(|patt| patt.matches(&p.run.names[i])))
+                                    .is_some_and(|patt| patt.matches(&p.run.names[i]))
                         })
                         .collect();
                     self.refresh_filter = false;
@@ -139,7 +207,10 @@ impl App {
                                 let mut visible = p.shown.contains(&id);
                                 if p.rf.is_some() {
                                     if ui
-                                        .selectable_label(p.highlight == Some(id), &name)
+                                        .selectable_label(
+                                            p.highlight == Some(id),
+                                            crate::browser::leaf_name(&name).as_ref(),
+                                        )
                                         .clicked()
                                     {
                                         p.highlight = Some(id);
@@ -156,11 +227,12 @@ impl App {
                                     self.anchor = Some(id);
                                 }
                                 let response = ui.add(
-                                    egui::Button::new(&name)
+                                    egui::Button::new(crate::browser::leaf_name(&name).as_ref())
                                         .selected(self.highlighted.contains(&id))
                                         .frame(false)
                                         .sense(egui::Sense::click_and_drag()),
                                 );
+                                let response = response.on_hover_text(&name);
                                 if response.drag_started() {
                                     let ids = if self.highlighted.contains(&id) {
                                         self.highlighted.iter().copied().collect()
@@ -200,8 +272,20 @@ impl App {
                                         self.highlighted.first().copied()
                                     };
                                 }
-                                if response.double_clicked() && !p.shown.contains(&id) {
-                                    p.shown.push(id);
+                                if response.clicked_by(egui::PointerButton::Primary) {
+                                    let now = ui.input(|i| i.time);
+                                    let delay =
+                                        ctx.options(|o| o.input_options.max_double_click_delay);
+                                    let previous = self.browser_tree.last_signal_click.take();
+                                    if previous
+                                        .is_some_and(|(last, at)| last == id && now - at <= delay)
+                                    {
+                                        if !p.shown.contains(&id) {
+                                            p.shown.push(id);
+                                        }
+                                    } else {
+                                        self.browser_tree.last_signal_click = Some((id, now));
+                                    }
                                 }
                                 response.context_menu(|ui| {
                                     if ui.button("仅显示此信号").clicked() {

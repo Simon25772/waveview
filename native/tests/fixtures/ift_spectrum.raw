@@ -1,0 +1,32 @@
+Title: Test spectra
+Plotname: AC Analysis
+Flags: complex
+No. Variables: 5
+No. Points: 4
+Variables:
+0 frequency frequency
+1 v(dc) voltage
+2 v(cos) voltage
+3 v(sin) voltage
+4 v(cos2) voltage
+Values:
+0 0,0
+ 1,0
+ 0,0
+ 0,0
+ 0,0
+1 1,0
+ 0,0
+ 1,0
+ 0,1
+ 0,0
+2 2,0
+ 0,0
+ 0,0
+ 0,0
+ 1,0
+3 3,0
+ 0,0
+ 0,0
+ 0,0
+ 0,0

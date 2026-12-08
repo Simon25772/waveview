@@ -26,7 +26,7 @@ use std::{
 
 enum Job {
     Transform(Weak<Run>, usize, Transform),
-    File(PathBuf),
+    File(PathBuf, bool),
     Session(PathBuf),
     Reload(Weak<Run>, Tab),
     Save(PathBuf, Session),
@@ -54,9 +54,19 @@ struct Measurement {
 
 fn process(job: Job) -> Result<Event, String> {
     match job {
-        Job::File(path) => {
+        Job::File(path, preview) => {
             let t = Instant::now();
-            let pages = load_file(&path)?.into_iter().map(Page::new).collect();
+            let pages = load_file(&path)?
+                .into_iter()
+                .map(|run| {
+                    let mut page = Page::new(run);
+                    if !preview {
+                        page.shown.clear();
+                        page.highlight = None;
+                    }
+                    page
+                })
+                .collect();
             Ok(Event::Added(
                 pages,
                 format!("{} · {:.2} s", path.display(), t.elapsed().as_secs_f64()),
@@ -203,6 +213,8 @@ struct App {
     active: usize,
     chart: Chart,
     peer_chart: Chart,
+    browser_visible: bool,
+    toolbar_visible: bool,
     comparison: Option<Comparison>,
     tx: mpsc::Sender<Job>,
     rx: mpsc::Receiver<Result<Event, String>>,
@@ -212,6 +224,7 @@ struct App {
     anchor: Option<usize>,
     export_dialog: Option<&'static str>,
     scope: Option<usize>,
+    browser_tree: browser::BrowserTree,
     filtered: Vec<usize>,
     refresh_filter: bool,
     status: String,
@@ -246,6 +259,8 @@ impl App {
             active: 0,
             chart: Chart::default(),
             peer_chart: Chart::default(),
+            browser_visible: true,
+            toolbar_visible: true,
             comparison: None,
             tx,
             rx,
@@ -255,6 +270,7 @@ impl App {
             anchor: Some(0),
             export_dialog: None,
             scope: None,
+            browser_tree: Default::default(),
             filtered: vec![],
             refresh_filter: true,
             status: String::new(),
@@ -268,7 +284,7 @@ impl App {
             measure: None,
         };
         for path in paths {
-            app.open(path);
+            app.open_with_preview(path, true);
         }
         app
     }
@@ -280,10 +296,13 @@ impl App {
         }
     }
     fn open(&mut self, path: PathBuf) {
+        self.open_with_preview(path, false);
+    }
+    fn open_with_preview(&mut self, path: PathBuf, preview: bool) {
         if session::is_session(&path) {
             self.send(Job::Session(path));
         } else {
-            self.send(Job::File(path));
+            self.send(Job::File(path, preview));
         }
     }
     fn file_dialog(&mut self) {
@@ -538,7 +557,6 @@ impl App {
                 i.modifiers.command && i.key_pressed(Key::R),
                 i.modifiers.command && i.key_pressed(Key::Z),
                 i.modifiers.shift,
-                i.key_pressed(Key::F),
                 i.modifiers.command && i.key_pressed(Key::M),
             )
         });
@@ -551,16 +569,31 @@ impl App {
         if keys.2 {
             self.reload();
         }
-        if !ctx.wants_keyboard_input() {
-            if keys.6 {
+        if !ctx.wants_keyboard_input()
+            || self.chart.has_keyboard_focus(ctx)
+            || self.peer_chart.has_keyboard_focus(ctx)
+        {
+            let (browser, toolbar) = ctx.input(|i| {
+                let ctrl = i.modifiers.ctrl
+                    && !i.modifiers.alt
+                    && !i.modifiers.shift
+                    && !i.modifiers.mac_cmd;
+                (
+                    ctrl && i.key_pressed(Key::H),
+                    ctrl && i.key_pressed(Key::F1),
+                )
+            });
+            if browser {
+                self.browser_visible = !self.browser_visible;
+            }
+            if toolbar {
+                self.toolbar_visible = !self.toolbar_visible;
+            }
+            if keys.5 {
                 self.measure();
             }
             if keys.3 {
                 self.pages[self.active].step_history(!keys.4);
-            }
-            if keys.5 {
-                let p = &mut self.pages[self.active];
-                p.fit();
             }
         }
         egui::TopBottomPanel::top("commands").show(ctx, |ui| {
@@ -643,7 +676,7 @@ impl App {
                         self.close_active();
                     }
                 });
-                ui.menu_button("视图", |ui| {
+                ui.menu_button("波形", |ui| {
                     if ui.button("复制当前视图").clicked() {
                         self.pages.push(self.pages[self.active].clone());
                         self.select_page(self.pages.len() - 1);
@@ -676,6 +709,8 @@ impl App {
                         ui.close_menu();
                     }
                     let page = &mut self.pages[self.active];
+                    ui.checkbox(&mut page.fit_rows, "按窗口调整轨道高度")
+                        .on_hover_text("Ctrl+T");
                     let mut log = page.log_x;
                     if ui
                         .add_enabled(
@@ -704,16 +739,29 @@ impl App {
                             Some(self.pages[self.active].range.map(|x| x.to_string()));
                         ui.close_menu();
                     }
-                    if ui.button("撤销缩放或平移").clicked() {
+                    if ui
+                        .button("撤销缩放或平移")
+                        .on_hover_text("Ctrl+U")
+                        .clicked()
+                    {
                         self.pages[self.active].step_history(true);
                         ui.close_menu();
                     }
-                    if ui.button("重做缩放或平移").clicked() {
+                    if ui.button("重做缩放或平移").on_hover_text("R").clicked() {
                         self.pages[self.active].step_history(false);
                         ui.close_menu();
                     }
+                    for (forward, label, hint) in [
+                        (false, "游标移到上一采样", "B"),
+                        (true, "游标移到下一采样", "F 或 F9"),
+                    ] {
+                        if ui.button(label).on_hover_text(hint).clicked() {
+                            self.pages[self.active].jump_cursor(self.chart.marker, forward);
+                            ui.close_menu();
+                        }
+                    }
                 });
-                ui.menu_button("分析", |ui| {
+                ui.menu_button("工具", |ui| {
                     if ui.button("区间测量…").clicked() {
                         ui.close_menu();
                         self.measure();
@@ -752,14 +800,23 @@ impl App {
                         ui.close_menu();
                     }
                 });
+                ui.menu_button("配置", |ui| {
+                    ui.checkbox(&mut self.browser_visible, "显示信号浏览器")
+                        .on_hover_text("Ctrl+H");
+                    ui.checkbox(&mut self.toolbar_visible, "显示工具栏")
+                        .on_hover_text("Ctrl+F1");
+                });
             });
+            if !self.toolbar_visible {
+                return;
+            }
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 if ui.button("打开…").clicked() {
                     self.file_dialog();
                 }
                 let p = &mut self.pages[self.active];
-                if ui.button("适合窗口").clicked() {
+                if ui.button("适合窗口").on_hover_text("X").clicked() {
                     p.fit();
                 }
 
@@ -825,7 +882,9 @@ impl App {
                 }
             });
         });
-        self.tree(ctx);
+        if self.browser_visible {
+            self.tree(ctx);
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ctx, |ui| {
