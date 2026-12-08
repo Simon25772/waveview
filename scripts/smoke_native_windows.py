@@ -16,10 +16,12 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 
 BATCH = r"""
-set installed [file normalize [file dirname [info nameofexecutable]]]
-if {![string equal -nocase [file normalize [info library]] [file join $installed lib tcl8.6]]} {
-    error "Tcl scripts resolved outside the package: [info library]"
-}
+# Windows may report the same path using 8.3 aliases or extended-length prefixes.
+# Record the actual locations in UTF-8 for comparison by native file identity.
+set locations [open runtime-locations.txt w]
+fconfigure $locations -translation lf -encoding utf-8
+puts $locations [info library]
+close $locations
 set file [sx_open_sim_file_read [sx_get_cmd_arg]]
 set wave [sx_first_wave $file]
 if {[sx_get_name $wave] ne "v(o)" || abs([sx_equation {dcgain(v(o),1)}] - 2.0) > 1e-9} {
@@ -28,16 +30,16 @@ if {[sx_get_name $wave] ne "v(o)" || abs([sx_equation {dcgain(v(o),1)}] - 2.0) >
 """
 
 WINDOW = r"""
-if {![string equal -nocase [file normalize $tk_library] [file join $installed lib tk8.6]]} {
-    error "Tk scripts resolved outside the package: $tk_library"
-}
+set locations [open runtime-locations.txt a]
+fconfigure $locations -translation lf -encoding utf-8
+puts $locations $tk_library
 set tkdll {}
 foreach module [info loaded] {
     if {[string equal -nocase [lindex $module 1] Tk]} {set tkdll [file normalize [lindex $module 0]]}
 }
-if {![string equal -nocase $tkdll [file join $installed bin tk86t.dll]]} {
-    error "unexpected Tk DLL: $tkdll"
-}
+if {$tkdll eq ""} {error "no Tk DLL appears in the interpreter's loaded modules"}
+puts $locations $tkdll
+close $locations
 set window [sx_new_wv]
 set panel [sx_append_panel $window linear]
 sx_append_line $panel $wave
@@ -70,6 +72,15 @@ def check_ace(binary, work, sample, env, gui):
     )
     if completed.returncode or marker not in completed.stdout.splitlines():
         raise RuntimeError(f"{mode} failed ({completed.returncode})\n{completed.stdout}\n{completed.stderr}")
+    actual = (work / "runtime-locations.txt").read_text(encoding="utf-8").splitlines()
+    expected = [binary.parent / "lib/tcl8.6"]
+    if gui:
+        expected.extend([binary.parent / "lib/tk8.6", binary.parent / "bin/tk86t.dll"])
+    if len(actual) != len(expected):
+        raise RuntimeError(f"{mode} reported unexpected runtime locations: {actual}")
+    for reported, bundled in zip(actual, expected):
+        if not Path(reported).samefile(bundled):
+            raise RuntimeError(f"{mode} used {reported}, expected packaged {bundled}")
     print(marker, flush=True)
 
 
