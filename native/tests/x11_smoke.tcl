@@ -199,7 +199,13 @@ set result [catch {
         set root [browserItem $browserFile 0]
         set scope [lindex [$tree children $root] 0]
         if {[$tree item $scope -text] ne "top"} {error "VCD scope missing from file tree"}
-        $tree selection set $scope
+        lassign [$tree bbox $scope #0] x y width height
+        set x [expr {$x+$width/2}]
+        set y [expr {$y+$height/2}]
+        set hit [winfo containing [expr {[winfo rootx $tree]+$x}] [expr {[winfo rooty $tree]+$y}]]
+        if {$hit ne $tree} {error "Scope row is covered by $hit"}
+        event generate $hit <ButtonPress-1> -x $x -y $y
+        event generate $hit <ButtonRelease-1> -x $x -y $y
     }
     waitfor {expr {$browserScope>0 && [llength $ids]==3 && [string trim [.pane.left.names get 0]] eq "a"}}
     remote {

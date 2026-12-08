@@ -447,11 +447,11 @@ pack .pane -fill both -expand 1
 ttk::frame .pane.left
 ttk::label .pane.left.fileLabel -text {文件与层级}
 pack .pane.left.fileLabel -anchor w
+ttk::frame .pane.left.treeFrame
 ttk::treeview .pane.left.tree -show tree -selectmode browse -height 7
 .pane.left.tree column #0 -width 225 -minwidth 100
 ttk::scrollbar .pane.left.treeScroll -command {.pane.left.tree yview}
 .pane.left.tree configure -yscrollcommand {.pane.left.treeScroll set}
-ttk::frame .pane.left.treeFrame
 pack .pane.left.treeScroll -in .pane.left.treeFrame -side right -fill y
 pack .pane.left.tree -in .pane.left.treeFrame -expand 1 -fill both
 pack .pane.left.treeFrame -fill x
