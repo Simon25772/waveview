@@ -2,10 +2,11 @@ package WaveformACE;
 use strict;
 use warnings;
 use Encode qw(encode decode);
-use IPC::Open2;
-use IO::Handle;
+use IPC::Open3;
+use IO::Select;
+use IO::Socket::INET;
 
-my ($reader, $writer, $child, $close_window);
+my ($rpc, $child, $close_window, $ready);
 my %array_ref = map { $_ => 1 } qw(sx_signal sx_extract_trace sx_display sx_open_sim_file_read);
 my %list_result = map { $_ => 1 } qw(sx_wave_to_list sx_get_x_range sx_get_y_range sx_get_signal_list sx_get_wave_list);
 
@@ -31,9 +32,9 @@ sub dispatch {
         }ge;
     }
     my $list = $array_ref{$cmd} || $list_result{$cmd};
-    print {$writer} join(' ', $list ? 'list' : 'scalar', $cmd, map {field($_)} @args), "\n"
+    print {$rpc} join(' ', $list ? 'list' : 'scalar', $cmd, map {field($_)} @args), "\n"
         or die "ACE command pipe closed\n";
-    my $line = <$reader>;
+    my $line = <$rpc>;
     defined $line or die "ACE interpreter closed\n";
     chomp($line);
     my ($status, @values) = split ' ', $line;
@@ -44,11 +45,26 @@ sub dispatch {
     return $values[0];
 }
 sub import {
-    $child = open2($reader, $writer, $ENV{WVS_PERL_NATIVE}, $ENV{WVS_PERL_MODE},
-        $ENV{WVS_PERL_SERVER}, '-ace_cmd_arg', $ENV{WVS_PERL_ARG});
-    $writer->autoflush(1);
-    my $commands = <$reader>;
+    # Windows subprocesses may retain copies of anonymous-pipe handles. A local
+    # connected socket supports both explicit shutdown and Tcl's GUI fileevent.
+    my $listen = IO::Socket::INET->new(LocalAddr => '127.0.0.1', LocalPort => 0,
+        Proto => 'tcp', Listen => 1) or die "ACE could not listen: $!\n";
+    local $ENV{WVS_PERL_PORT} = $listen->sockport;
+    $child = open3(my $unused, '>&STDOUT', '>&STDERR', $ENV{WVS_PERL_NATIVE},
+        $ENV{WVS_PERL_MODE}, $ENV{WVS_PERL_SERVER}, '-ace_cmd_arg', $ENV{WVS_PERL_ARG});
+    close $unused;
+    IO::Select->new($listen)->can_read(30) or die "ACE startup timed out\n";
+    $rpc = $listen->accept or die "ACE could not accept the local session: $!\n";
+    close $listen;
+    binmode $rpc, ':raw';
+    $rpc->autoflush(1);
+    IO::Select->new($rpc)->can_read(10) or die "ACE handshake timed out\n";
+    my $hello = <$rpc> // '';
+    chomp $hello;
+    die "ACE handshake failed\n" unless $hello eq $ENV{WVS_PERL_TOKEN};
+    my $commands = <$rpc>;
     defined $commands or die "ACE initialization failed\n";
+    $ready = 1;
     no strict 'refs';
     for my $name (split ' ', $commands) {
         next unless $name =~ /^sx_\w+$/;
@@ -59,9 +75,14 @@ END {
     my $status = $?;
     if ($child) {
         local $SIG{PIPE} = 'IGNORE';
-        print {$writer} "close\n" if $close_window || $status;
-        close $writer;
-        close $reader;
+        if ($ready) {
+            my $keep = $ENV{WVS_PERL_MODE} eq '-ace_gui' && !$close_window && !$status;
+            print {$rpc} ($keep ? "detach\n" : "close\n");
+            shutdown $rpc, 2;
+            close $rpc;
+        } else {
+            kill 'KILL', $child;
+        }
         waitpid($child, 0);
         my $child_status = $?;
         $? = $status || ($child_status >> 8) || ($child_status & 127);

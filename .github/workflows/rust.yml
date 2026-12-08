@@ -44,6 +44,7 @@ jobs:
         if: runner.os == 'Linux'
         run: echo "WAVEVIEW_TCL_LIBRARY=/usr/lib/x86_64-linux-gnu/libtcl8.6.so" >> "$GITHUB_ENV"
       - name: Run native and ACE regressions
+        if: runner.os != 'Windows'
         run: cargo test --locked --release --manifest-path native/Cargo.toml
       - name: Build native application
         run: cargo build --locked --release --manifest-path native/Cargo.toml
@@ -78,6 +79,9 @@ jobs:
           name: rust-package-windows-x64
           path: ${{ env.WAVEVIEW_WINDOWS_ARCHIVE }}
           if-no-files-found: error
+      - name: Run native and ACE regressions on Windows
+        if: runner.os == 'Windows'
+        run: cargo test --locked --release --manifest-path native/Cargo.toml
       - name: Exercise Linux GUI on X11
         if: runner.os == 'Linux'
         run: |

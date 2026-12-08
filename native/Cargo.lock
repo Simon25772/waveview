@@ -3572,6 +3572,7 @@ version = "0.6.0-alpha.1"
 dependencies = [
  "eframe",
  "flate2",
+ "getrandom 0.3.4",
  "glob",
  "image",
  "libc",

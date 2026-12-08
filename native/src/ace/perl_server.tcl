@@ -1,4 +1,10 @@
-namespace eval ::waveformstudio::perl { variable done 0 }
+namespace eval ::waveformstudio::perl {
+    variable done 0
+    variable rpc [socket 127.0.0.1 $::env(WVS_PERL_PORT)]
+    fconfigure $rpc -translation lf -encoding ascii -buffering line
+    puts $rpc $::env(WVS_PERL_TOKEN)
+    puts $rpc [lsort [info commands sx_*]]
+}
 proc ::waveformstudio::perl::field {word} {
     set bytes [binary decode hex [string range $word 1 end]]
     if {[string index $word 0] eq "l"} {
@@ -11,6 +17,8 @@ proc ::waveformstudio::perl::pack {value} {
 }
 proc ::waveformstudio::perl::handle {line} {
     variable done
+    variable rpc
+    if {$line eq "detach"} {set done 1; return}
     if {$line eq "close"} {
         if {[llength [info commands winfo]] && [winfo exists .]} {destroy .}
         set done 1
@@ -23,25 +31,25 @@ proc ::waveformstudio::perl::handle {line} {
         set value [uplevel #0 [list $command {*}$args]]
         if {$mode eq "list"} {set items [lmap item $value {pack $item}]} else {set items [list [pack $value]]}
     } message]} {
-        puts stdout [list error [pack $message]]
+        puts $rpc [list error [pack $message]]
     } else {
-        puts stdout [list ok {*}$items]
+        puts $rpc [list ok {*}$items]
     }
-    flush stdout
+    flush $rpc
 }
 proc ::waveformstudio::perl::receive {} {
     variable done
-    if {[gets stdin line] >= 0} {handle $line}
-    if {[eof stdin]} {set done 1}
+    variable rpc
+    if {[gets $rpc line] >= 0} {handle $line}
+    if {[eof $rpc]} {set done 1}
 }
-fconfigure stdin -translation lf
-fconfigure stdout -translation lf -buffering line
-puts [lsort [info commands sx_*]]
+set rpc $::waveformstudio::perl::rpc
 if {[llength [info commands winfo]]} {
-    fconfigure stdin -blocking 0
-    fileevent stdin readable ::waveformstudio::perl::receive
+    fconfigure $rpc -blocking 0
+    fileevent $rpc readable ::waveformstudio::perl::receive
     vwait ::waveformstudio::perl::done
-    fileevent stdin readable {}
+    fileevent $rpc readable {}
 } else {
     while {!$::waveformstudio::perl::done} {::waveformstudio::perl::receive}
 }
+close $rpc
