@@ -16,6 +16,14 @@ use std::{
 
 mod pwl;
 mod stateye;
+
+#[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd)]
+enum Redraw {
+    None,
+    Cursors,
+    Plot,
+}
+
 const LEFT: f64 = 128.;
 const COLORS: [&str; 8] = [
     "#61d6a7", "#ffc874", "#7ebaff", "#e897c8", "#a3dc82", "#e38c66", "#afa7f7", "#85d1e2",
@@ -623,7 +631,12 @@ impl Viewer {
         }
         writeln!(out, "showstatus {}", text(&info.join("    "))).unwrap();
     }
-    fn event(&mut self, args: &[String], out: &mut String) -> Result<(), String> {
+    fn event(
+        &mut self,
+        args: &[String],
+        out: &mut String,
+        redraw: &mut Redraw,
+    ) -> Result<(), String> {
         let arg = |i: usize| {
             args.get(i)
                 .map(String::as_str)
@@ -1032,7 +1045,20 @@ impl Viewer {
                 }
             }
         }
-        let cursor_only = matches!(arg(0)?, "pick" | "pickrf" | "clear");
+        let required = if matches!(arg(0)?, "pick" | "pickrf" | "clear") {
+            Redraw::Cursors
+        } else {
+            Redraw::Plot
+        };
+        *redraw = (*redraw).max(required);
+        Ok(())
+    }
+
+    fn repaint(&mut self, out: &mut String, redraw: Redraw) {
+        if redraw == Redraw::None {
+            return;
+        }
+        let cursor_only = redraw == Redraw::Cursors;
         let primary = self.active;
         if let Some(compare) = self
             .comparison
@@ -1068,7 +1094,6 @@ impl Viewer {
             self.draw(out)
         }
         writeln!(out, "incr ::frameCount").unwrap();
-        Ok(())
     }
 }
 
@@ -1107,13 +1132,24 @@ pub fn run(paths: Vec<PathBuf>) -> Result<(), String> {
     let mut response = String::new();
     for line in BufReader::new(child.stdout.take().unwrap()).lines() {
         let line = line.map_err(|e| e.to_string())?;
-        let Some(args) = line.split('\t').map(decode).collect::<Option<Vec<_>>>() else {
-            continue;
-        };
         response.clear();
-        if let Err(err) = viewer.event(&args, &mut response) {
+        let mut redraw = Redraw::None;
+        let mut error = None;
+        for message in line.split(';') {
+            let Some(args) = message.split('\t').map(decode).collect::<Option<Vec<_>>>() else {
+                error = Some("Invalid X11 control message".into());
+                continue;
+            };
+            if let Err(err) = viewer.event(&args, &mut response, &mut redraw) {
+                error = Some(err);
+            }
+        }
+        viewer.repaint(&mut response, redraw);
+        if let Some(err) = error {
             writeln!(response, "set ::status {}", text(&err)).unwrap();
         }
+        // Every request batch, including exports and rejected controls, releases the Tk sender.
+        response.push_str("requestdone\n");
         if input
             .write_all(response.as_bytes())
             .and_then(|_| input.flush())

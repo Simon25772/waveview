@@ -28,6 +28,49 @@ proc filecopyready {path} {
 set children [exec $binary --x11 [file join $fixtures ramp.raw] &]
 set result [catch {
     waitfor {expr {$frameCount>0 && [llength $names]==2 && [llength [.pane.chart find withtag wave]]>10}}
+    lappend children [remote {pid}]
+    remote {
+        proc primaryTrace {} {
+            set c .pane.chart
+            foreach item [$c find withtag wave] {
+                if {[$c type $item] eq "line" && [$c itemcget $item -fill] eq "#61d6a7"} {
+                    return [$c coords $item]
+                }
+            }
+            error "Primary trace is absent"
+        }
+        set initialTrace [primaryTrace]
+    }
+    command zoom 425 0.5
+    if {[remote {expr {$initialTrace eq [primaryTrace]}}]} {error "Zoom left waveform pixels unchanged"}
+    command fit
+    set firstSave [file join $work "burst-before-[pid].wvr"]
+    set undoSave [file join $work "burst-undo-[pid].wvr"]
+    remote [list set burstFiles [list $firstSave $undoSave]]
+    send -async $target {
+        set burstStart $frameCount
+        for {set i 0} {$i < 6000} {incr i} {
+            request zoom 425 [expr {$i % 2 ? 1.25 : 0.8}]
+        }
+        request range 4e-10 2e-9
+        request save [lindex $burstFiles 0]
+        request range 8e-10 2.5e-9
+        request back
+        request save [lindex $burstFiles 1]
+        request invalid-operation
+        request fit
+    }
+    # Flush the asynchronous X11 send before polling the files from this process.
+    winfo pointerx .
+    foreach snapshot [list $firstSave $undoSave] {
+        filecopyready $snapshot
+        if {![regexp {"range"\s*:\s*\[\s*([^,]+),\s*([^]]+)\]} [readfile $snapshot] -> low high] ||
+            abs($low-4e-10)>1e-20 || abs($high-2e-9)>1e-20} {
+            error "Burst lost navigation, action ordering or undo history"
+        }
+    }
+    waitfor {expr {!$::requestBusy && ![llength $::requests]}}
+    if {[remote {expr {$frameCount-$burstStart}}] > 100} {error "Burst generated redundant paints"}
     set before [remote {set frameCount}]
     remote {event generate .pane.chart <ButtonPress-1> -x 245 -y 120;event generate .pane.chart <ButtonRelease-1> -x 245 -y 120}
     waitfor [list expr "\$frameCount>$before"]
@@ -123,6 +166,6 @@ set result [catch {
     if {[readfile $density] eq [readfile $ber]} {error "BER and density images were identical"}
     puts "X11 passed: mouse, cursors, measurements, sample table, calculator, synchronized plots, portable session, PWL editing, CSV/SVG/MAT/PNG/PDF, digital signals, Polar/Smith geometry and RF session round-trip"
 } message options]
-catch {remote {after idle {destroy .}}}
+catch {send -async $target {after idle {destroy .}}}
 if {$result} {puts stderr [dict get $options -errorinfo];catch {exec kill {*}$children};exit 1}
 exit 0

@@ -19,6 +19,28 @@ sys.path.insert(0, str(args.legacy_resources.resolve()))
 from spice_import import read_raw
 from waveview import Viewer
 
+# Compare coordinates in the canvas itself after each timed frame. A Tk callback
+# can finish successfully even when a previous painting command raised an error.
+verify_traces = """
+proc verifyTraces {canvas colors} {
+    set shapes {}
+    foreach item [$canvas find all] {
+        if {[$canvas type $item] ne "line"} continue
+        set color [$canvas itemcget $item -fill]
+        if {$color in $colors} {dict lappend shapes $color [$canvas coords $item]}
+    }
+    foreach color $colors {
+        if {![dict exists $shapes $color]} {error "Missing trace $color"}
+        if {[info exists ::previousShapes] &&
+            [dict get $shapes $color] eq [dict get $::previousShapes $color]} {
+            error "Trace $color did not redraw"
+        }
+    }
+    set ::previousShapes $shapes
+    return
+}
+"""
+
 root = tkinter.Tk()
 root.geometry("1080x700")
 old = Viewer(root)
@@ -30,6 +52,8 @@ legacy_domain = old.left, old.right
 target_width = 760
 root.geometry(f"{root.winfo_width()+target_width-int(old.width)}x700")
 root.update()
+root.tk.eval(verify_traces)
+root.tk.call("verifyTraces", old.canvas, old.COLORS[:4])
 old_frames = []
 for i in range(1, args.frames+1):
     shift = (legacy_domain[1]-legacy_domain[0])*i/(args.frames*12)
@@ -39,6 +63,7 @@ for i in range(1, args.frames+1):
     root.update_idletasks()
     root.winfo_pointerx()
     old_frames.append(1000*(time.perf_counter()-start))
+    root.tk.call("verifyTraces", old.canvas, old.COLORS[:4])
 assert len(old.selected_indices()) == 4
 print(json.dumps(dict(engine="0.5.0", traces=4, width=int(old.width), frames=len(old_frames),
                       median_ms=median(old_frames),mean_ms=sum(old_frames)/len(old_frames))), flush=True)
@@ -65,6 +90,8 @@ with subprocess.Popen([str(args.binary.resolve()), "--x11", str(args.raw.resolve
         time.sleep(.2)
         width=int(remote("expr {[winfo width .pane.chart]-140}"))
         assert abs(width-target_width)<=2 and int(remote("llength $::shown"))==4
+        remote(verify_traces)
+        remote("set benchColors {#61d6a7 #ffc874 #7ebaff #e897c8}; verifyTraces .pane.chart $benchColors")
         # Time inside the viewer to exclude the control interpreter's X11 round trips.
         samples=remote(f"""
             set stats {{}}
@@ -77,6 +104,7 @@ with subprocess.Popen([str(args.binary.resolve()), "--x11", str(args.raw.resolve
                 update idletasks
                 winfo pointerx .
                 lappend stats [expr {{([clock microseconds]-$begin)/1000.}}]
+                verifyTraces .pane.chart $benchColors
             }}
             set stats
         """)

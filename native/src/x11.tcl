@@ -5,15 +5,41 @@ set target .pane.chart
 wm title . {Waveform Studio Rust}
 wm geometry . 1080x700
 fconfigure stdin -blocking 0 -encoding utf-8 -translation lf
-fconfigure stdout -buffering line -encoding utf-8 -translation lf
+fconfigure stdout -blocking 0 -buffering line -encoding utf-8 -translation lf
+set requests {}
+set requestBusy 0
 proc request {args} {
-    set fields {}
-    foreach arg $args {lappend fields [binary encode hex [encoding convertto utf-8 $arg]]}
-    puts [join $fields "\t"]
+    lappend ::requests $args
+    sendrequests
+}
+proc sendrequests {} {
+    if {$::requestBusy || ![llength $::requests]} return
+    # Consecutive gestures share one paint. An export, open, or other action forms
+    # a boundary so it always sees the preceding viewport and cursor state.
+    set batch {}
+    set count 0
+    foreach args $::requests {
+        set gesture [expr {[lindex $args 0] in {zoom pan box range draw pick pickrf}}]
+        if {!$gesture && $count} break
+        set fields {}
+        foreach arg $args {lappend fields [binary encode hex [encoding convertto utf-8 $arg]]}
+        lappend batch [join $fields "\t"]
+        incr count
+        if {!$gesture || $count >= 256} break
+    }
+    set ::requests [lrange $::requests $count end]
+    set ::requestBusy 1
+    puts [join $batch ";"]
+}
+proc requestdone {} {
+    set ::requestBusy 0
+    if {[llength $::requests]} {after 0 sendrequests}
 }
 proc receive {} {
+    set deadline [expr {[clock microseconds]+8000}]
     while {[gets stdin cmd] >= 0} {
         if {[catch {uplevel #0 $cmd} err]} {set ::status $err}
+        if {[clock microseconds]>=$deadline} break
     }
     if {[eof stdin]} {destroy .}
 }
@@ -270,10 +296,10 @@ proc beginframe {title} {
 }
 proc drawitem {kind geometry options} {
     set i "$::target,[incr ::object]"; set canvas $::target
-    if {[info exists ::item($i)] && $::kind($i) ne $kind} {$canvas delete $::item($i);unset ::item($i)}
+    if {[info exists ::item($i)] && $::itemKind($i) ne $kind} {$canvas delete $::item($i);unset ::item($i)}
     if {![info exists ::item($i)]} {
         set ::item($i) [$canvas create $kind {*}$geometry {*}$options -tags wave]
-        set ::kind($i) $kind;set ::opts($i) $options;set ::geometry($i) $geometry
+        set ::itemKind($i) $kind;set ::opts($i) $options;set ::geometry($i) $geometry
     } else {
         if {$geometry ne $::geometry($i)} {$canvas coords $::item($i) {*}$geometry;set ::geometry($i) $geometry}
         if {$options ne $::opts($i)} {$canvas itemconfigure $::item($i) {*}$options;set ::opts($i) $options}
@@ -281,7 +307,7 @@ proc drawitem {kind geometry options} {
 }
 proc endframe {} {
     for {set n [expr {$::object+1}]} {[info exists ::item($::target,$n)]} {incr n} {
-        set i "$::target,$n";$::target delete $::item($i);unset ::item($i) ::opts($i) ::geometry($i) ::kind($i)
+        set i "$::target,$n";$::target delete $::item($i);unset ::item($i) ::opts($i) ::geometry($i) ::itemKind($i)
     }
 }
 proc label {x y txt colour {anchor w}} {drawitem text [list $x $y] [list -text $txt -fill $colour -anchor $anchor]}
@@ -300,7 +326,7 @@ proc comparecanvas {w h} {
 proc closecompare {} {
     if {![winfo exists .comparison]} {return}
     destroy .comparison
-    foreach array {item opts geometry kind} {array unset ::$array ".comparison.chart,*"}
+    foreach array {item opts geometry itemKind} {array unset ::$array ".comparison.chart,*"}
     unset -nocomplain ::plottitle(.comparison)
 }
 proc choosecompare {} {
