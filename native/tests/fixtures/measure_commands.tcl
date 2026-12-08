@@ -44,15 +44,18 @@ same [sx_meas_threshold $a -y 99 -outstyle list] {}
 sx_meas_fail_return_NULL
 same [sx_meas_threshold $a -y 99] NULL
 same [catch {sx_meas_delay2 $a}] 1
+set real_name "v(loop) \u00b7 Re"
+set imag_name "v(loop) \u00b7 Im"
 set fp [open loop.csv w]
-puts $fp {frequency [Hz],v(loop) · Re,v(loop) · Im}
+fconfigure $fp -encoding utf-8
+puts $fp [join [list {frequency [Hz]} $real_name $imag_name] ,]
 foreach t {1000 2000 3000 4000 5000} mag {10 2 .5 .2 .1} deg {-90 -140 -170 -190 -240} {
     set phase [expr {$deg*acos(-1)/180}]
     puts $fp [join [list $t [expr {$mag*cos($phase)}] [expr {$mag*sin($phase)}]] ,]
 }
 close $fp
 set ac [sx_open_sim_file_read loop.csv]
-set c [sx_find_wave_in_file $ac {v(loop) · Re}]
+set c [sx_find_wave_in_file $ac $real_name]
 check [sx_meas_lowpass $c -y 1] [expr {8000./3}]
 check [sx_meas_lowpass $c -y 1 -offset 1] 2000
 check [sx_meas_gain_m $c] [expr {-20*log10(.35)}]

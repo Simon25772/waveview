@@ -79,9 +79,18 @@ jobs:
           name: rust-package-windows-x64
           path: ${{ env.WAVEVIEW_WINDOWS_ARCHIVE }}
           if-no-files-found: error
+      - name: Exercise Perl ACE batch and graphical sessions on Windows
+        if: ${{ !cancelled() && runner.os == 'Windows' && env.WAVEVIEW_WINDOWS_ARCHIVE != '' }}
+        shell: pwsh
+        run: |
+          $runtime = Join-Path $env:RUNNER_TEMP "wvs-perl-runtime"
+          Expand-Archive $env:WAVEVIEW_WINDOWS_ARCHIVE $runtime
+          $env:WAVEVIEW_TCL_LIBRARY = Join-Path $runtime "tcl86t.dll"
+          $env:TCL_LIBRARY = Join-Path $runtime "lib/tcl8.6"
+          cargo test --locked --release --manifest-path native/Cargo.toml --test perl_ace -- --include-ignored --test-threads=1
       - name: Run native and ACE regressions on Windows
         if: ${{ !cancelled() && runner.os == 'Windows' }}
-        run: cargo test --locked --release --manifest-path native/Cargo.toml
+        run: cargo test --locked --release --no-fail-fast --manifest-path native/Cargo.toml
       - name: Exercise Linux GUI on X11
         if: runner.os == 'Linux'
         run: |

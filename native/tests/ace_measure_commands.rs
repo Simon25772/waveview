@@ -24,6 +24,13 @@ fn numeric_measurements_and_reduction_through_tcl() {
     }
     assert!(run.status.success(), "{error}");
     assert_eq!(
+        fs::read_to_string(work.path().join("loop.csv"))
+            .unwrap()
+            .lines()
+            .next(),
+        Some("frequency [Hz],v(loop) · Re,v(loop) · Im")
+    );
+    assert_eq!(
         String::from_utf8(run.stdout).unwrap().trim(),
         "all measurement commands passed"
     );
