@@ -512,15 +512,34 @@ impl Viewer {
         let axis = Axis::new([a, b], plot.log_x);
         let mapx = |x: f64| LEFT + axis.fraction(x) * pw;
         writeln!(out, "beginframe {}", text(&plot.data.name)).unwrap();
-        for tick in 0..=6 {
-            let x = LEFT + pw * tick as f64 / 6.;
-            let unit = &plot.data.unit;
+        let tick_text = |fraction| format!("{:.3e} {}", axis.at(fraction), plot.data.unit);
+        // End labels face into the chart. Allow space for a full end label and
+        // half its centered neighbour, including the exponent and axis unit.
+        let chars = tick_text(0.)
+            .chars()
+            .count()
+            .max(tick_text(1.).chars().count());
+        let label_width = (chars as f64 + 1.) * 9.;
+        let divisions = (pw / (1.5 * label_width + 10.)).floor().clamp(1., 6.) as usize;
+        for tick in 0..=divisions {
+            let fraction = tick as f64 / divisions as f64;
+            let x = LEFT + pw * fraction;
+            writeln!(out, "stroke #233948 {{{x:.1} {top} {x:.1} {bottom}}}").unwrap();
+            if tick == 0 && pw < 2. * label_width + 6. {
+                continue;
+            }
+            let anchor = if tick == 0 {
+                "w"
+            } else if tick == divisions {
+                "e"
+            } else {
+                "center"
+            };
             writeln!(
                 out,
-                "stroke #233948 {{{x:.1} {top} {x:.1} {bottom}}};label {x:.1} {:.0} {} #bacad5 {}",
+                "label {x:.1} {:.0} {} #bacad5 {anchor}",
                 bottom + 12.,
-                text(&format!("{:.3e} {unit}", axis.at(tick as f64 / 6.))),
-                if tick == 6 { "e" } else { "w" }
+                text(&tick_text(fraction))
             )
             .unwrap();
         }
