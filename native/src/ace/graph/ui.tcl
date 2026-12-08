@@ -3,7 +3,12 @@
 apply {{} {
     set dir [file join [file dirname [info library]] tk[info tclversion]]
     set index [file join $dir pkgIndex.tcl]
-    if {[file isfile $index]} {source $index}
+    if {[file isfile $index]} {
+        if {![info exists ::env(TK_LIBRARY)] && ![info exists ::tk_library] && [file isfile [file join $dir tk.tcl]]} {
+            set ::tk_library $dir
+        }
+        source $index
+    }
 }}
 package require Tk
 namespace eval ::waveformstudio {

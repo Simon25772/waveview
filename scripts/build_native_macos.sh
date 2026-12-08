@@ -100,6 +100,7 @@ update
 set lib [file normalize $env(WVS_TEST_BUNDLE_LIB)]
 if {![winfo ismapped .] || [tk windowingsystem] ne "aqua"} {error "packaged Aqua window did not open"}
 if {[file dirname [file normalize [info library]]] ne $lib} {error "unexpected Tcl script library: [info library]"}
+if {[file dirname [file normalize $tk_library]] ne $lib} {error "unexpected Tk script library: $tk_library"}
 set bundled 0
 foreach item [info loaded] {
     lassign $item path name
