@@ -134,6 +134,9 @@ impl Driver {
         for _ in 0..250 {
             self.frame(vec![]);
             if self.app.pending == 0 {
+                // The worker can open a modal on this frame. egui measures a new Area
+                // before painting its text on the next frame.
+                self.frame(vec![]);
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(3));
