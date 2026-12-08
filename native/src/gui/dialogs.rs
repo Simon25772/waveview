@@ -42,7 +42,11 @@ impl App {
                 });
             self.table = open;
         }
-        if let Some(result) = &mut self.measure {
+        if let Some((run, result)) = self
+            .measure
+            .as_mut()
+            .and_then(|r| Some((r.run.upgrade()?, r)))
+        {
             let mut open = true;
             let mut recalculate = None;
             egui::Window::new("波形分析 · 区间测量")
@@ -50,8 +54,8 @@ impl App {
                 .resizable(true)
                 .vscroll(true)
                 .show(ctx, |ui| {
-                    let unit = &result.run.data.unit;
-                    ui.strong(&result.run.data.signals[result.index].name);
+                    let unit = &run.data.unit;
+                    ui.strong(&run.data.signals[result.index].name);
                     ui.label(format!(
                         "{} 至 {}",
                         axis(result.report.range[0], unit),

@@ -4,14 +4,43 @@ use eframe::egui::{self, pos2, vec2, Color32, Sense, Stroke};
 use std::sync::Arc;
 
 pub(super) struct Window {
-    base: Arc<Run>,
+    pub(super) base: Arc<Run>,
+    preview: Option<Preview>,
     signal: usize,
     edit: Editor,
     fields: [String; 2],
     drag: Option<[f64; 2]>,
     message: String,
 }
+struct Preview {
+    width: usize,
+    bounds: [[f64; 2]; 2],
+    points: Vec<[f64; 2]>,
+}
 impl Window {
+    fn change(&mut self, replace: bool, point: Option<[f64; 2]>) -> Result<(), String> {
+        self.edit.change(replace, point)?;
+        self.preview = None;
+        Ok(())
+    }
+    fn undo(&mut self) {
+        self.edit.undo();
+        self.preview = None;
+    }
+    fn preview(&mut self, width: usize) -> &Preview {
+        if self
+            .preview
+            .as_ref()
+            .is_none_or(|cache| cache.width != width)
+        {
+            self.preview = Some(Preview {
+                width,
+                bounds: self.edit.limits(),
+                points: self.edit.preview(width),
+            });
+        }
+        self.preview.as_ref().unwrap()
+    }
     fn select(&mut self, i: usize) {
         self.edit.selected = Some(i);
         self.fields = self.edit.stimulus.points[i].map(|v| v.to_string());
@@ -20,7 +49,7 @@ impl Window {
         let p = self.fields.each_ref().map(|s| s.parse::<f64>());
         match p {
             [Ok(x), Ok(y)] => {
-                if let Err(e) = self.edit.change(replace, Some([x, y])) {
+                if let Err(e) = self.change(replace, Some([x, y])) {
                     self.message = e;
                 }
             }
@@ -31,7 +60,8 @@ impl Window {
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), 185.), Sense::click_and_drag());
         let rect = rect.shrink(9.);
-        let [[lo, hi], [min, max]] = self.edit.limits();
+        let preview = self.preview(rect.width().max(1.) as usize);
+        let [[lo, hi], [min, max]] = preview.bounds;
         let pixel = |[x, y]: [f64; 2]| {
             pos2(
                 rect.left() + (rect.width() as f64 * ((x - lo) / (hi - lo))) as f32,
@@ -46,8 +76,12 @@ impl Window {
         };
         let paint = ui.painter_at(rect.expand(5.));
         paint.rect_filled(rect, 0., Color32::from_rgb(21, 32, 39));
-        let points = self.edit.preview(rect.width().max(1.) as usize);
-        let line = points.into_iter().map(pixel).collect::<Vec<_>>();
+        let line = preview
+            .points
+            .iter()
+            .copied()
+            .map(pixel)
+            .collect::<Vec<_>>();
         if line.len() > 1 {
             paint.add(egui::Shape::line(
                 line,
@@ -94,7 +128,7 @@ impl Window {
         }
         if response.drag_stopped() {
             if let Some(p) = self.drag.take() {
-                let result = self.edit.change(true, Some(p));
+                let result = self.change(true, Some(p));
                 if let Err(e) = result {
                     self.message = e;
                 } else {
@@ -115,6 +149,7 @@ impl App {
             Ok(edit) => {
                 self.pwl = Some(Window {
                     base: p.run.clone(),
+                    preview: None,
                     signal: i,
                     edit,
                     fields: ["0".into(), "0".into()],
@@ -155,12 +190,12 @@ impl App {
                         window.entry(true);
                     }
                     if ui.button("删除点").clicked() {
-                        if let Err(e) = window.edit.change(true, None) {
+                        if let Err(e) = window.change(true, None) {
                             window.message = e;
                         }
                     }
                     if ui.button("撤销").clicked() {
-                        window.edit.undo();
+                        window.undo();
                     }
                 });
                 egui::ScrollArea::vertical().max_height(135.).show_rows(
@@ -192,11 +227,11 @@ impl App {
             });
         if apply {
             self.send(Job::Transform(
-                window.base.clone(),
+                Arc::downgrade(&window.base),
                 window.signal,
-                Transform::Pwl(window.edit.stimulus.clone()),
+                Transform::Pwl(window.edit.stimulus),
             ));
-            open = false;
+            return;
         } else if save {
             if let Some(path) = rfd::FileDialog::new()
                 .set_file_name("stimulus.pwl")
@@ -217,4 +252,23 @@ impl App {
             self.pwl = Some(window);
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn preview_is_reused_and_reflects_each_edit() {
+    let ctx = egui::Context::default();
+    let mut app = App::new(&ctx, vec![]);
+    app.open_pwl();
+    let w = app.pwl.as_mut().unwrap();
+    let original = w.preview(70).points.clone();
+    let ptr = w.preview(70).points.as_ptr();
+    w.select(1);
+    assert_eq!(w.preview(70).points.as_ptr(), ptr);
+    w.change(false, Some([1e-8, 100.])).unwrap();
+    assert_eq!(w.preview(70).bounds[1][1], 100.);
+    assert!(w.preview(70).points.contains(&[1e-8, 100.]));
+    w.undo();
+    assert_eq!(w.preview(70).points, original);
+    assert_eq!(w.preview(130).width, 130);
 }

@@ -20,30 +20,32 @@ use crate::{
 use eframe::egui::{self, FontData, FontDefinitions, FontFamily, Key, RichText};
 use std::{
     path::PathBuf,
-    sync::{mpsc, Arc},
+    sync::{mpsc, Arc, Weak},
     time::Instant,
 };
 
 enum Job {
-    Transform(Arc<Run>, usize, Transform),
+    Transform(Weak<Run>, usize, Transform),
     File(PathBuf),
     Session(PathBuf),
-    Reload(Arc<Run>, Tab),
+    Reload(Weak<Run>, Tab),
     Save(PathBuf, Session),
     Portable(PathBuf, Vec<(Arc<Run>, crate::io::LegacyView)>, usize),
     Export(PathBuf, Arc<Run>, Vec<usize>, String),
     Svg(PathBuf, Page),
-    Measure(Arc<Run>, usize, [f64; 2], Option<f64>),
+    Measure(Weak<Run>, usize, [f64; 2], Option<f64>),
 }
 enum Event {
     Added(Vec<Page>, String),
     Restored(usize, Vec<Page>, Option<Comparison>, String),
-    Refreshed(Arc<Run>, Page),
+    Refreshed(Weak<Run>, Page),
+    Derived(Weak<Run>, Page),
+    Discarded,
     Message(String),
     Measured(Measurement),
 }
 struct Measurement {
-    run: Arc<Run>,
+    run: Weak<Run>,
     index: usize,
     range: [f64; 2],
     threshold: String,
@@ -77,6 +79,9 @@ fn process(job: Job) -> Result<Event, String> {
             ))
         }
         Job::Reload(previous, t) => {
+            if previous.strong_count() == 0 {
+                return Ok(Event::Discarded);
+            }
             let mut state = Session {
                 version: 1,
                 comparison: None,
@@ -87,7 +92,10 @@ fn process(job: Job) -> Result<Event, String> {
             let run = Run::shared(data, t.source.clone(), t.derivation.clone());
             Ok(Event::Refreshed(previous, Page::restore(run, &t)))
         }
-        Job::Transform(base, i, op) => {
+        Job::Transform(origin, i, op) => {
+            let Some(base) = origin.upgrade() else {
+                return Ok(Event::Discarded);
+            };
             let mut provenance =
                 base.derivation
                     .clone()
@@ -110,7 +118,7 @@ fn process(job: Job) -> Result<Event, String> {
                 page.shown = (0..page.run.data.signals.len()).collect();
                 page.overlay = true;
             }
-            Ok(Event::Added(vec![page], String::new()))
+            Ok(Event::Derived(origin, page))
         }
         Job::Portable(path, pages, active) => {
             let runs = pages
@@ -151,10 +159,13 @@ fn process(job: Job) -> Result<Event, String> {
             }
             Ok(Event::Message(format!("已导出 {}", path.display())))
         }
-        Job::Measure(run, index, range, threshold) => {
+        Job::Measure(source, index, range, threshold) => {
+            let Some(run) = source.upgrade() else {
+                return Ok(Event::Discarded);
+            };
             let report = measurements::measure(&run.data.signals[index], range, threshold)?;
             Ok(Event::Measured(Measurement {
-                run,
+                run: source,
                 index,
                 range,
                 threshold: threshold.map(|x| x.to_string()).unwrap_or_default(),
@@ -398,13 +409,13 @@ impl App {
     fn reload(&mut self) {
         let page = &self.pages[self.active];
         if page.run.source.is_some() {
-            self.send(Job::Reload(page.run.clone(), page.describe()));
+            self.send(Job::Reload(Arc::downgrade(&page.run), page.describe()));
         }
     }
     fn transform(&mut self, op: Transform) {
         let page = &self.pages[self.active];
         if let Some(i) = page.highlight {
-            self.send(Job::Transform(page.run.clone(), i, op));
+            self.send(Job::Transform(Arc::downgrade(&page.run), i, op));
         }
     }
     fn measure(&mut self) {
@@ -415,7 +426,51 @@ impl App {
             } else {
                 p.range
             };
-            self.send(Job::Measure(p.run.clone(), i, range, None));
+            self.send(Job::Measure(Arc::downgrade(&p.run), i, range, None));
+        }
+    }
+    fn has_run(&self, run: &Weak<Run>) -> bool {
+        self.pages
+            .iter()
+            .any(|p| run.as_ptr() == Arc::as_ptr(&p.run))
+    }
+    fn release_closed_windows(&mut self) {
+        if self.measure.as_ref().is_some_and(|m| !self.has_run(&m.run)) {
+            self.measure = None;
+        }
+        if self
+            .pwl
+            .as_ref()
+            .is_some_and(|w| !self.pages.iter().any(|p| Arc::ptr_eq(&w.base, &p.run)))
+        {
+            self.pwl = None;
+        }
+    }
+    fn close_active(&mut self) {
+        let closing = self.active;
+        self.comparison = self.comparison.and_then(|mut c| {
+            if c.tab == closing {
+                return None;
+            }
+            if c.tab > closing {
+                c.tab -= 1;
+            }
+            Some(c)
+        });
+        self.pages.remove(closing);
+        if self.pages.is_empty() {
+            self.pages.push(Page::new(demo()));
+        }
+        if self
+            .comparison
+            .is_some_and(|c| c.tab == closing.min(self.pages.len() - 1))
+        {
+            self.comparison = None;
+        }
+        self.select_page(self.active.min(self.pages.len() - 1));
+        self.release_closed_windows();
+        if self.comparison.is_none() {
+            self.peer_chart.reset();
         }
     }
     fn completed(&mut self) {
@@ -430,7 +485,17 @@ impl App {
                     }
                     self.status = message;
                 }
+                Ok(Event::Derived(source, page)) => {
+                    if self.has_run(&source) {
+                        self.pages.push(page);
+                        self.select_page(self.pages.len() - 1);
+                        self.status.clear();
+                    }
+                }
+                Ok(Event::Discarded) => {}
                 Ok(Event::Restored(active, pages, comparison, notice)) => {
+                    self.measure = None;
+                    self.pwl = None;
                     self.comparison = None;
                     self.pages = pages;
                     self.select_page(active);
@@ -439,16 +504,28 @@ impl App {
                     self.status = notice;
                 }
                 Ok(Event::Refreshed(old, p)) => {
-                    if let Some(i) = self.pages.iter().position(|p| Arc::ptr_eq(&p.run, &old)) {
+                    if let Some(i) = self
+                        .pages
+                        .iter()
+                        .position(|p| old.as_ptr() == Arc::as_ptr(&p.run))
+                    {
                         self.pages[i] = p;
                         if self.active == i {
                             self.select_page(i);
+                        }
+                        self.release_closed_windows();
+                        if self.comparison.is_some_and(|c| c.tab == i) {
+                            self.peer_chart.reset();
                         }
                         self.status = "已重新载入".into();
                     }
                 }
                 Ok(Event::Message(message)) => self.status = message,
-                Ok(Event::Measured(result)) => self.measure = Some(result),
+                Ok(Event::Measured(result)) => {
+                    if self.has_run(&result.run) {
+                        self.measure = Some(result)
+                    }
+                }
                 Err(e) => self.status = e,
             }
         }
@@ -561,29 +638,9 @@ impl App {
                         ui.close_menu();
                         self.export_dialog = Some("csv");
                     }
-                    if ui
-                        .add_enabled(self.pages.len() > 1, egui::Button::new("关闭当前数据集"))
-                        .clicked()
-                    {
+                    if ui.button("关闭当前数据集").clicked() {
                         ui.close_menu();
-                        let closing = self.active;
-                        self.comparison = self.comparison.and_then(|mut c| {
-                            if c.tab == closing {
-                                return None;
-                            }
-                            if c.tab > closing {
-                                c.tab -= 1;
-                            }
-                            Some(c)
-                        });
-                        self.pages.remove(closing);
-                        if self
-                            .comparison
-                            .is_some_and(|c| c.tab == closing.min(self.pages.len() - 1))
-                        {
-                            self.comparison = None;
-                        }
-                        self.select_page(self.active.min(self.pages.len() - 1));
+                        self.close_active();
                     }
                 });
                 ui.menu_button("视图", |ui| {

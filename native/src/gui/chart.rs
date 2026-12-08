@@ -43,7 +43,7 @@ pub struct Chart {
 
 impl Chart {
     pub fn reset(&mut self) {
-        self.cache.clear();
+        self.cache = HashMap::new();
         self.rf = Default::default();
         self.last_click = None;
         self.context_row = None;
@@ -159,12 +159,26 @@ impl Chart {
                 } else {
                     None
                 };
-                if self.cache.len() > p.shown.len() {
-                    let visible: std::collections::HashSet<_> = p.shown.iter().copied().collect();
-                    self.cache.retain(|id, _| visible.contains(id));
-                }
                 let visible = painter.clip_rect();
-                for (r, &id) in p.shown.iter().enumerate() {
+                let lanes = if !visible.intersects(plot) {
+                    0..0
+                } else if p.overlay {
+                    0..p.shown.len()
+                } else {
+                    let row_at = |y: f32| ((y - plot.top()) / row_h).floor().max(0.) as usize;
+                    row_at(visible.top()).min(p.shown.len())
+                        ..row_at(visible.bottom())
+                            .saturating_add(1)
+                            .min(p.shown.len())
+                };
+                let visible_ids = &p.shown[lanes.clone()];
+                if !p.overlay {
+                    self.cache.retain(|id, _| visible_ids.contains(id));
+                } else if self.cache.len() > visible_ids.len() {
+                    let keep: std::collections::HashSet<_> = visible_ids.iter().copied().collect();
+                    self.cache.retain(|id, _| keep.contains(id));
+                }
+                for (r, &id) in lanes.zip(visible_ids) {
                     let top = plot.top() + if p.overlay { 0. } else { r as f32 * row_h };
                     let band =
                         Rect::from_min_max(pos2(plot.left(), top), pos2(plot.right(), top + row_h));
@@ -674,4 +688,50 @@ mod tests {
         let placed = page.cursors[0].expect("logarithmic cursor");
         assert!((placed / 1e-9 - 1.).abs() < 0.04, "log coordinate {placed}");
     }
+}
+
+#[cfg(test)]
+#[test]
+fn scrolling_releases_geometry_for_lanes_outside_the_viewport() {
+    use crate::gui::model::Run;
+    use crate::io::{Dataset, Signal};
+    use std::sync::Arc;
+    let xs: Arc<[f64]> = vec![0., 1., 2.].into();
+    let run = Run::new(
+        Dataset {
+            name: "lanes".into(),
+            unit: "s".into(),
+            signals: (0..200)
+                .map(|i| Signal {
+                    name: format!("V{i}"),
+                    x: xs.clone(),
+                    y: Values::Analog(vec![1., 2., 1.]),
+                })
+                .collect(),
+        },
+        None,
+    );
+    let mut page = Page::new(run);
+    page.shown = (0..200).collect();
+    let mut chart = Chart::default();
+    let ctx = egui::Context::default();
+    for i in 0..25 {
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(700., 420.))),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let id = ui.make_persistent_id(egui::Id::new("signal_rows"));
+                    let mut state = egui::scroll_area::State::load(ctx, id).unwrap_or_default();
+                    state.offset.y = i as f32 * 520.;
+                    state.store(ctx, id);
+                    chart.show(ui, &mut page);
+                });
+            },
+        );
+        assert!(!chart.cache.is_empty() && chart.cache.len() <= 6);
+    }
+    assert!(!chart.cache.contains_key(&0));
 }

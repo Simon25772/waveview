@@ -20,23 +20,25 @@ fn exercise_real_bus_data_and_analysis_workers() {
         model::sample(lane, lane.x[3], session::Radix::Binary),
         "z00"
     );
-    let super::Event::Added(derived, _) =
-        process(Job::Transform(demo(), 0, Transform::Eye(8e-9))).unwrap()
+    let source = demo();
+    let target = Arc::downgrade(&source);
+    let super::Event::Derived(_, derived) =
+        process(Job::Transform(target.clone(), 0, Transform::Eye(8e-9))).unwrap()
     else {
         panic!()
     };
-    assert!(derived[0].overlay);
-    assert!(derived[0].shown.len() > 1);
-    let super::Event::Added(equation, _) = process(Job::Transform(
-        demo(),
+    assert!(derived.overlay);
+    assert!(derived.shown.len() > 1);
+    let super::Event::Derived(_, equation) = process(Job::Transform(
+        target.clone(),
         0,
         Transform::Equation("v(in)-v(out)".into()),
     ))
     .unwrap() else {
         panic!()
     };
-    assert_eq!(equation[0].run.derivation.as_ref().unwrap().steps.len(), 1);
-    let super::Event::Measured(r) = process(Job::Measure(demo(), 2, [0., 32e-9], None)).unwrap()
+    assert_eq!(equation.run.derivation.as_ref().unwrap().steps.len(), 1);
+    let super::Event::Measured(r) = process(Job::Measure(target, 2, [0., 32e-9], None)).unwrap()
     else {
         panic!()
     };
@@ -255,4 +257,94 @@ fn rf_menu_source_points_and_workspace_roundtrip() {
     assert_eq!(smith.project(50., 0.), Some((0., 0.)));
     assert_eq!(smith.project(0., 0.), Some((-1., 0.)));
     assert_eq!(smith.impedance(0.5, 0.), Some((150., 0.)));
+}
+
+#[test]
+fn closing_last_source_releases_data_and_discards_late_analysis() {
+    let ctx = egui::Context::default();
+    let mut app = App::new(&ctx, vec![]);
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/reference/ramp.raw");
+    let (output, input) = mpsc::channel();
+    app.rx = input;
+    for _ in 0..12 {
+        let run = load_file(&source).unwrap().remove(0);
+        let weak = Arc::downgrade(&run);
+        app.pages = vec![Page::new(run)];
+        app.select_page(0);
+        app.pages.push(app.pages[0].clone());
+        app.select_page(1);
+        app.open_pwl();
+        let measured = process(Job::Measure(weak.clone(), 0, app.pages[0].range, None)).unwrap();
+        let derived = process(Job::Transform(
+            weak.clone(),
+            0,
+            Transform::Equation("v(in)*2".into()),
+        ))
+        .unwrap();
+        app.close_active();
+        assert!(app.pwl.is_some());
+        assert!(weak.upgrade().is_some());
+        app.close_active();
+        assert!(app.pwl.is_none());
+        assert!(weak.upgrade().is_none(), "closed source is still resident");
+        output.send(Ok(measured)).unwrap();
+        output.send(Ok(derived)).unwrap();
+        app.completed();
+        assert_eq!(app.pages.len(), 1);
+        assert!(app.pages[0].run.source.is_none());
+        assert!(app.measure.is_none());
+        assert!(matches!(
+            process(Job::Transform(
+                weak.clone(),
+                0,
+                Transform::Equation("0".into())
+            ))
+            .unwrap(),
+            super::Event::Discarded
+        ));
+        assert!(matches!(
+            process(Job::Measure(weak, 0, [0., 1.], None)).unwrap(),
+            super::Event::Discarded
+        ));
+    }
+}
+
+#[test]
+fn close_only_embedded_workspace_page_from_file_menu() {
+    let context = egui::Context::default();
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/reference/ramp.raw");
+    let app = App::new(&context, vec![source]);
+    let mut ui = Driver {
+        context,
+        app,
+        shapes: vec![],
+        time: 0.,
+    };
+    ui.settle();
+    ui.app.select_page(0);
+    ui.app.close_active();
+    assert_eq!(ui.app.pages.len(), 1);
+    assert!(ui.app.pages[0].run.source.is_some());
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("embedded.wvs");
+    ui.app.save_export("wvs", path.clone());
+    ui.settle();
+    ui.app.open(path.clone());
+    ui.settle();
+    assert_eq!(ui.app.pages.len(), 1);
+    let imported = &ui.app.pages[0].run;
+    assert_eq!(
+        imported.source.as_deref(),
+        Some(path.canonicalize().unwrap().as_path())
+    );
+    let retained = Arc::downgrade(imported);
+    ui.click("文件");
+    ui.click("关闭当前数据集");
+    assert!(retained.upgrade().is_none());
+    assert_eq!(ui.app.pages.len(), 1);
+    let in_memory = Arc::downgrade(&ui.app.pages[0].run);
+    assert!(ui.app.pages[0].run.source.is_none());
+    ui.click("文件");
+    ui.click("关闭当前数据集");
+    assert!(in_memory.upgrade().is_none());
 }
