@@ -746,3 +746,224 @@ fn regenerated_file_prompts_and_updates_remaining_curves() {
     assert_eq!(ui.app.pages[active].describe().shown, ["v(in)"]);
     assert!(ui.app.status.contains("some signals no longer available"));
 }
+
+#[test]
+fn file_group_dialog_compares_real_files_and_restores_grouped_curves() {
+    let temp = tempfile::tempdir().unwrap();
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/reference/ramp.raw");
+    let a = temp.path().join("first.raw");
+    let b = temp.path().join("second.raw");
+    std::fs::copy(&fixture, &a).unwrap();
+    let source = std::fs::read_to_string(&fixture).unwrap();
+    std::fs::write(&b, source.replace(" 0.75", " 8.75")).unwrap();
+    let ctx = egui::Context::default();
+    let app = App::new(&ctx, vec![a.clone(), b.clone()]);
+    let mut ui = Driver {
+        context: ctx,
+        app,
+        shapes: vec![],
+        time: 0.,
+    };
+    ui.settle();
+    let a = a.canonicalize().unwrap();
+    let b = b.canonicalize().unwrap();
+    ui.click_with("D0:first.raw", PointerButton::Secondary);
+    ui.click("File Grouping");
+    ui.click("All");
+    ui.click("Group");
+    assert_eq!(
+        ui.app.grouping.groups.members(&a),
+        Some([a.clone(), b.clone()].as_slice())
+    );
+    assert!(ui.app.pages.iter().all(|page| page.group_view.is_none()));
+    ui.click("Close");
+    ui.click("(1) D0:first.raw");
+    ui.click("toplevel");
+    let at = ui
+        .label_positions("v(out)")
+        .into_iter()
+        .min_by(|a, b| a.x.total_cmp(&b.x))
+        .unwrap();
+    ui.frame(vec![Event::PointerMoved(at)]);
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            ui.frame(vec![Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }]);
+        }
+    }
+    ui.settle();
+    let active = ui.app.active;
+    let p = &ui.app.pages[active];
+    let view = p.group_view.as_ref().unwrap();
+    assert_eq!(view.signals, ["v(out)"]);
+    assert!(p.overlay);
+    assert_eq!(p.group_lanes, [(0, 0), (0, 1)]);
+    assert_eq!(p.shown, [0, 1]);
+    for (s, expected) in p.run.data.signals.iter().zip([0.75, 8.75]) {
+        let Values::Analog(values) = &s.y else {
+            panic!()
+        };
+        assert_eq!(values.last(), Some(&expected));
+    }
+    let state = Session {
+        version: 1,
+        active,
+        comparison: None,
+        groups: ui.app.grouping.groups.clone(),
+        tabs: ui.app.pages.iter().map(Page::describe).collect(),
+    };
+    let path = temp.path().join("compare.wvr");
+    state.write(&path).unwrap();
+    let (reopened, tabs, _, groups) = load_session(&path).unwrap();
+    assert_eq!(groups.number(&b), Some(1));
+    assert_eq!(tabs[reopened].group_view.as_ref(), Some(view));
+    assert_eq!(tabs[reopened].shown, [0, 1]);
+    let portable = temp.path().join("compare.wvs");
+    ui.app.save_export("wvs", portable.clone());
+    ui.settle();
+    let (idx, embedded, _, _) = load_session(&portable).unwrap();
+    assert!(embedded[idx].overlay);
+    assert_eq!(embedded[idx].group_lanes, [(0, 0), (0, 1)]);
+
+    let at = ui
+        .label_positions("v(in)")
+        .into_iter()
+        .min_by(|a, b| a.x.total_cmp(&b.x))
+        .unwrap();
+    let drop_pos = Pos2::new(725., 325.);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    ui.frame(vec![Event::PointerMoved(at), button(at, true)]);
+    ui.frame(vec![Event::PointerMoved(at + egui::vec2(14., 0.))]);
+    ui.frame(vec![Event::PointerMoved(drop_pos)]);
+    ui.frame(vec![button(drop_pos, false)]);
+    ui.settle();
+    assert_eq!(
+        ui.app.pages[active].group_view.as_ref().unwrap().signals,
+        ["v(out)", "v(in)"]
+    );
+    assert_eq!(
+        ui.app.pages[active].group_lanes,
+        [(0, 0), (0, 1), (1, 0), (1, 1)]
+    );
+
+    ui.app.transform(Transform::Derivative);
+    ui.settle();
+    let derived = ui.app.active;
+    assert!(ui.app.pages[derived].run.derivation.is_some());
+    assert!(ui.app.pages[derived].group_view.is_some());
+    let derived_session = temp.path().join("derived.wvr");
+    Session {
+        version: 1,
+        active: derived,
+        comparison: None,
+        groups: ui.app.grouping.groups.clone(),
+        tabs: ui.app.pages.iter().map(Page::describe).collect(),
+    }
+    .write(&derived_session)
+    .unwrap();
+    let (idx, reopened, _, _) = load_session(&derived_session).unwrap();
+    assert_eq!(
+        reopened[idx].run.data.signals[0].name,
+        ui.app.pages[derived].run.data.signals[0].name
+    );
+    ui.app.select_page(active);
+    ui.frame(vec![]);
+
+    ui.click_with("(1) D0:first.raw", PointerButton::Secondary);
+    ui.click("File Grouping");
+    ui.click("All");
+    ui.click("Ungrp");
+    ui.click("Close");
+    assert!(ui.app.grouping.groups.is_empty());
+    assert_eq!(ui.app.pages[active].shown, [0, 1, 2, 3]);
+}
+
+#[test]
+fn grouped_plot_updates_member_values_and_keeps_other_files_on_ungroup_and_close() {
+    let temp = tempfile::tempdir().unwrap();
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/reference/ramp.raw");
+    let raw = std::fs::read_to_string(fixture).unwrap();
+    let paths: Vec<_> = ["A.raw", "B.raw", "C.raw"]
+        .map(|name| {
+            let p = temp.path().join(name);
+            std::fs::write(&p, &raw).unwrap();
+            p.canonicalize().unwrap()
+        })
+        .into();
+    let ctx = egui::Context::default();
+    let app = App::new(&ctx, paths.clone());
+    let mut ui = Driver {
+        context: ctx,
+        app,
+        shapes: vec![],
+        time: 0.,
+    };
+    ui.settle();
+    ui.click_with("D0:A.raw", PointerButton::Secondary);
+    ui.click("File Grouping");
+    ui.click("Update plots when adding/removing files to/from a group");
+    ui.click("All");
+    ui.click("Group");
+    ui.click("Close");
+    ui.settle();
+    let compare = ui.app.active;
+    let plot = &ui.app.pages[compare];
+    assert_eq!(plot.group_view.as_ref().unwrap().members.len(), 3);
+    assert_eq!(
+        plot.group_lanes,
+        [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)]
+    );
+    let replacement = temp.path().join("replace");
+    std::fs::write(&replacement, raw.replace(" 0.75", " 7.25")).unwrap();
+    std::fs::rename(replacement, &paths[2]).unwrap();
+    ui.click_with("(1) D0:C.raw", PointerButton::Secondary);
+    ui.click("Update WDF");
+    ui.settle();
+    ui.click("OK");
+    ui.settle();
+    let plot = &ui.app.pages[compare];
+    let Values::Analog(values) = &plot.run.data.signals[5].y else {
+        panic!()
+    };
+    assert_eq!(values.last(), Some(&7.25));
+    ui.click_with("(1) D0:A.raw", PointerButton::Secondary);
+    ui.click("File Grouping");
+    ui.click(&format!("(1) {}", paths[0].display()));
+    ui.click("Ungrp");
+    ui.click("Close");
+    ui.settle();
+    let plot = &ui.app.pages[compare];
+    assert_eq!(
+        plot.group_view
+            .as_ref()
+            .unwrap()
+            .members
+            .iter()
+            .map(|m| m.path.clone())
+            .collect::<Vec<_>>(),
+        paths[1..]
+    );
+    assert_eq!(plot.shown.len(), 4);
+    ui.click_with("(1) D0:B.raw", PointerButton::Secondary);
+    ui.click("Close This File");
+    ui.click("OK");
+    ui.settle();
+    assert!(ui.app.grouping.groups.number(&paths[1]).is_none());
+    let view = ui
+        .app
+        .pages
+        .iter()
+        .find_map(|p| p.group_view.as_ref())
+        .unwrap();
+    assert_eq!(view.members.len(), 1);
+    assert_eq!(view.members[0].path, paths[2]);
+}

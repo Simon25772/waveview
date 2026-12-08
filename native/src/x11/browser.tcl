@@ -12,7 +12,7 @@ set browserWidth 235
 set browserContextSelection {}
 set ids {}
 proc browserItem {file scope} {return "f${file}s${scope}"}
-proc setfiles {files roots sources rows active} {
+proc setfiles {files roots sources rows active {browse {}}} {
     set tree .pane.left.tree
     if {$roots ne $::browserRoots || $rows ne $::browserRows} {
         $tree delete [$tree children {}]
@@ -34,11 +34,12 @@ proc setfiles {files roots sources rows active} {
     if {[llength $rows] < [llength $files]} {
         if {![winfo ismapped .bar.runs]} {pack .bar.runs -side left -padx 3}
     } else {pack forget .bar.runs}
-    if {$::browserFile != $active} {
+    if {$browse eq {}} {set browse $active}
+    if {$::browserFile != $browse} {
         set ::ids {}
         .pane.left.names selection clear 0 end
     }
-    set ::browserFile $active
+    set ::browserFile $browse
     .bar.runs configure -values $files
     if {$active >= 0} {.bar.runs current $active} else {.bar.runs set {}}
 }
@@ -262,6 +263,8 @@ proc browserFileMenu {tree x y X Y} {
         $m add command -label $label -command $command
     }
     $m add separator
+    $m add command -label {File Grouping} -command [list request file_action grouping $target]
+    $m add separator
     $m add command -label [expr {$::browserShowTitles ? "Hide Title" : "Show Title"}] -command [list request file_action show_titles $target]
     $m add command -label {Edit Title} -command [list request file_action edit_title $target]
     $m add command -label {Copy Label} -command [list copyfilelabel [$tree item $row -text]]
@@ -286,4 +289,115 @@ proc browserShow {} {
         .pane forget .pane.left
         focus .pane.chart
     }
+}
+
+proc filegroupdialog {rows parameters} {
+    set ::groupParameters $parameters
+    set selected {}
+    if {[winfo exists .filegroup.rows]} {
+        foreach i [.filegroup.rows curselection] {lappend selected [lindex $::groupRows $i 0]}
+    }
+    if {![winfo exists .filegroup]} {
+        toplevel .filegroup
+        wm title .filegroup {File Grouping}
+        wm transient .filegroup .
+        listbox .filegroup.rows -selectmode extended -exportselection 0 -width 64 -height 12 -yscrollcommand {.filegroup.sy set} -xscrollcommand {.filegroup.sx set}
+        ttk::scrollbar .filegroup.sy -command {.filegroup.rows yview}
+        ttk::scrollbar .filegroup.sx -orient horizontal -command {.filegroup.rows xview}
+        if {![info exists ::groupUpdate]} {set ::groupUpdate 0}
+        ttk::checkbutton .filegroup.update -text {Update plots when adding/removing files to/from a group.} -variable ::groupUpdate
+        ttk::frame .filegroup.buttons
+        foreach {name label script} {
+            group Group {applyfilegroup group}
+            ungroup Ungrp {applyfilegroup ungroup}
+            all All {.filegroup.rows selection set 0 end}
+            none None {.filegroup.rows selection clear 0 end}
+            select Select... {selectgroupfiles}
+            close Close {destroy .filegroup}
+        } {
+            ttk::button .filegroup.buttons.$name -text $label -command $script
+            pack .filegroup.buttons.$name -side left -padx 2
+        }
+        grid .filegroup.rows .filegroup.sy -sticky nsew
+        grid .filegroup.sx -sticky ew
+        grid .filegroup.update -columnspan 2 -sticky w -pady 3
+        grid .filegroup.buttons -columnspan 2 -sticky e -pady 4
+        grid columnconfigure .filegroup 0 -weight 1
+        grid rowconfigure .filegroup 0 -weight 1
+        bind .filegroup <Escape> {destroy .filegroup; break}
+    }
+    set ::groupRows $rows
+    .filegroup.rows delete 0 end
+    foreach row $rows {
+        .filegroup.rows insert end [lindex $row 1]
+        if {[lindex $row 0] in $selected} {.filegroup.rows selection set end}
+    }
+    raise .filegroup
+}
+proc applyfilegroup {action} {
+    set ids {}
+    foreach i [.filegroup.rows curselection] {lappend ids [lindex $::groupRows $i 0]}
+    if {[llength $ids]} {request group_change $action $::groupUpdate {*}$ids}
+}
+proc groupselection {paths} {
+    if {![winfo exists .filegroup.rows]} return
+    .filegroup.rows selection clear 0 end
+    set i 0
+    foreach row $::groupRows {
+        if {[lindex $row 2] in $paths} {.filegroup.rows selection set $i}
+        incr i
+    }
+}
+proc parameterwidgets {} {
+    foreach {field mode} {value value min range max range} {
+        .filegroup.pick.$field configure -state [expr {$mode eq $::groupMode ? "normal" : "disabled"}]
+    }
+}
+proc setgroupcondition {} {
+    set sel [.filegroup.pick.params curselection]
+    if {$sel eq {}} return
+    set key [lindex $::groupParameters $sel]
+    if {$::groupMode eq "any"} {
+        dict set ::groupConditions $key [list {} {}]
+    } elseif {$::groupMode eq "value"} {
+        dict set ::groupConditions $key [list $::groupValue $::groupValue]
+    } else {
+        dict set ::groupConditions $key [list $::groupMin $::groupMax]
+    }
+}
+proc selectgroupfiles {} {
+    if {[winfo exists .filegroup.pick]} {raise .filegroup.pick;return}
+    toplevel .filegroup.pick
+    wm title .filegroup.pick {Select Files}
+    wm transient .filegroup.pick .filegroup
+    set ::groupConditions {};set ::groupMode any
+    set ::groupValue {};set ::groupMin {};set ::groupMax {}
+    listbox .filegroup.pick.params -height 8 -width 40 -exportselection 0
+    foreach name $::groupParameters {.filegroup.pick.params insert end $name}
+    grid .filegroup.pick.params -columnspan 3 -sticky nsew
+    foreach {i label mode} {0 {Any Value} any 1 {By Value} value 2 {By Range} range} {
+        ttk::radiobutton .filegroup.pick.mode$i -text $label -variable ::groupMode -value $mode -command parameterwidgets
+        grid .filegroup.pick.mode$i -row 1 -column $i -sticky w
+    }
+    foreach {field label variable row} {value Value groupValue 2 min Min groupMin 3 max Max groupMax 4} {
+        ttk::label .filegroup.pick.l$field -text $label
+        ttk::entry .filegroup.pick.$field -textvariable ::$variable
+        grid .filegroup.pick.l$field -row $row -column 0 -sticky e
+        grid .filegroup.pick.$field -row $row -column 1 -columnspan 2 -sticky ew
+    }
+    parameterwidgets
+    ttk::button .filegroup.pick.apply -text {Apply Parameter Range Settings} -command setgroupcondition
+    ttk::button .filegroup.pick.ok -text {Select Files} -command {
+        if {![dict size $::groupConditions]} {setgroupcondition}
+        set args {}
+        dict for {name limits} $::groupConditions {lappend args $name {*}$limits}
+        request group_select {*}$args
+    }
+    ttk::button .filegroup.pick.clear -text Clear -command {
+        set ::groupConditions {}; .filegroup.pick.params selection clear 0 end;groupselection {}
+    }
+    ttk::button .filegroup.pick.cancel -text Cancel -command {destroy .filegroup.pick}
+    grid .filegroup.pick.apply -columnspan 3 -sticky ew
+    grid .filegroup.pick.ok .filegroup.pick.clear .filegroup.pick.cancel -pady 4
+    bind .filegroup.pick <Escape> {destroy .filegroup.pick;break}
 }

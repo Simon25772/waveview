@@ -19,6 +19,10 @@ pub struct LegacyView {
     pub selected: Vec<usize>,
     #[serde(default)]
     pub log: bool,
+    #[serde(default)]
+    pub overlay: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub group_lanes: Vec<(usize, usize)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radix: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -127,7 +131,7 @@ fn json_values(data: Value, kind: &str) -> Result<Values, String> {
         return Err("Invalid saved signal".into());
     };
     match kind {
-        "analog" => Ok(Values::Analog(
+        "analog" => Ok(Values::analog(
             data.into_iter()
                 .map(|v| match v {
                     Value::Null => Ok(f64::NAN),
@@ -192,7 +196,7 @@ fn read_column(
             if axis {
                 Ok(Column::Axis(v.into()))
             } else {
-                Ok(Column::Samples(Some(Values::Analog(v))))
+                Ok(Column::Samples(Some(Values::analog(v))))
             }
         }
         "digital" | "bus" if !axis => {
@@ -317,7 +321,7 @@ fn from_document(
                 let count = uses.get_mut(&id).ok_or("Invalid saved value column")?;
                 *count -= 1;
                 match &mut cols[id] {
-                    Column::Axis(v) => Values::Analog(v.to_vec()),
+                    Column::Axis(v) => Values::analog(v.to_vec()),
                     Column::Samples(value) => if *count == 0 {
                         value.take()
                     } else {
@@ -343,7 +347,12 @@ fn from_document(
             unit: run.unit,
             signals,
         });
-        views.push(run.view);
+        let mut view = run.view;
+        crate::grouping::normalize_saved_lanes(
+            &mut view.group_lanes,
+            datasets.last().unwrap().signals.len(),
+        )?;
+        views.push(view);
     }
     Ok(LegacySession {
         datasets,

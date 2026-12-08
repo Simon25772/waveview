@@ -30,6 +30,7 @@ pub(super) enum Action {
     CloseSelected,
     CloseAll,
     Source,
+    Group,
     ShowTitle,
     EditTitle,
     CopyLabel,
@@ -68,6 +69,7 @@ impl FileMenu {
             (CloseSelected, "Close Selected Files"),
             (CloseAll, "Close All"),
             (Source, "Set as Source of Plotted Signals"),
+            (Group, "File Grouping"),
             (
                 ShowTitle,
                 if self.show_titles {
@@ -84,7 +86,7 @@ impl FileMenu {
             if matches!(action, UpdateAll | CloseAll) && !multiple {
                 continue;
             }
-            if matches!(action, ShowTitle | Directory) {
+            if matches!(action, Group | ShowTitle | Directory) {
                 ui.separator();
             }
             if ui
@@ -145,6 +147,7 @@ impl App {
             }
             CloseAll => self.file_menu.dialog = Some(FileDialog::CloseAll),
             Source => self.use_file_source(file),
+            Group => self.open_group_dialog(),
             ShowTitle => self.file_menu.show_titles = !self.file_menu.show_titles,
             EditTitle => {
                 let title = self.file_menu.title(&path, run).to_owned();
@@ -298,6 +301,10 @@ impl App {
 
     pub(super) fn apply_file_updates(&mut self, results: Vec<(Weak<Run>, Arc<Run>)>) {
         let mut applied = false;
+        let changed: HashSet<PathBuf> = results
+            .iter()
+            .filter_map(|(_, run)| run.source.clone())
+            .collect();
         let mut missing = std::collections::BTreeSet::new();
         for (old, run) in results {
             let lookup = crate::browser::SignalLookup::new(&run.data);
@@ -336,6 +343,7 @@ impl App {
             }
         }
         self.release_closed_windows();
+        self.refresh_group_sources(&changed, false);
         if !missing.is_empty() {
             self.status = missing
                 .into_iter()
@@ -410,10 +418,24 @@ impl App {
     }
 
     fn close_files(&mut self, close: impl Fn(&Page) -> bool) {
+        let removed: HashSet<PathBuf> = self
+            .pages
+            .iter()
+            .filter(|p| close(p))
+            .filter_map(|p| p.run.source.clone())
+            .collect();
+        self.grouping
+            .groups
+            .ungroup(&removed.iter().cloned().collect::<Vec<_>>());
         let mut remap = Vec::with_capacity(self.pages.len());
         let mut next = 0;
         self.pages.retain(|p| {
-            let keep = !close(p);
+            let no_sources = p.group_view.as_ref().is_some_and(|v| {
+                v.members.iter().all(|m| removed.contains(&m.path))
+                    || p.run.derivation.is_some()
+                        && v.members.iter().any(|m| removed.contains(&m.path))
+            });
+            let keep = !close(p) && !no_sources;
             remap.push(keep.then_some(next));
             next += usize::from(keep);
             keep
@@ -476,6 +498,7 @@ impl App {
         if self.comparison.is_none() {
             self.peer_chart.reset();
         }
+        self.refresh_group_sources(&removed, true);
         self.release_closed_windows();
         self.status.clear();
     }

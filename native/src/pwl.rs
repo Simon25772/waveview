@@ -24,7 +24,7 @@ impl Stimulus {
             signals: vec![Signal {
                 name: self.name.clone(),
                 x: x.into(),
-                y: Values::Analog(y),
+                y: Values::analog(y),
             }],
         })
     }
@@ -43,10 +43,10 @@ impl Editor {
         let Values::Analog(y) = &signal.y else {
             return Err("请选择一个模拟信号".into());
         };
-        if signal.x.len() != y.len() || signal.x.iter().chain(y).any(|v| !v.is_finite()) {
+        if signal.x.len() != y.len() || signal.x.iter().chain(y.iter()).any(|v| !v.is_finite()) {
             return Err("PWL 需要有限的数值".into());
         }
-        let points = signal.x.iter().zip(y).map(|(&x, &y)| [x, y]).collect();
+        let points = signal.x.iter().zip(y.iter()).map(|(&x, &y)| [x, y]).collect();
         Ok(Self {
             stimulus: Stimulus {
                 name: format!("{}_pwl", signal.name),

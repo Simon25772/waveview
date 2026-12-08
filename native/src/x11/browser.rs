@@ -19,6 +19,10 @@ impl Viewer {
         let action = arg(1)?;
         let file = self.file_index(arg(2)?)?;
         match action {
+            "grouping" => {
+                self.grouping_dialog(out);
+                return Ok(false);
+            }
             "close" | "close_selected" | "close_all" => {
                 let selected = if action == "close_selected" {
                     args[3..]
@@ -42,6 +46,13 @@ impl Viewer {
                             || p.path.as_ref().is_some_and(|path| paths.contains(path))
                     })
                     .collect();
+                let closing: Vec<_> = self
+                    .plots
+                    .iter()
+                    .zip(&close)
+                    .filter_map(|(p, close)| if *close { p.path.clone() } else { None })
+                    .collect();
+                self.close_group_members(&closing, &mut close)?;
                 if self
                     .plots
                     .iter()
@@ -57,6 +68,17 @@ impl Viewer {
                 if action == "update" && old_path.is_none() {
                     return Err("内置数据没有源文件".into());
                 }
+                let affected_groups: Vec<_> = self
+                    .plots
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, p)| {
+                        let view = p.group_view.as_ref()?;
+                        (action == "update_all"
+                            || view.members.iter().any(|m| Some(&m.path) == old_path))
+                        .then_some(i)
+                    })
+                    .collect();
                 let indices: Vec<_> = self
                     .plots
                     .iter()
@@ -70,7 +92,9 @@ impl Viewer {
                     let mut changed = Vec::new();
                     for &i in &indices {
                         let p = &self.plots[i];
-                        let path = p.path.as_deref().unwrap();
+                        let Some(path) = p.path.as_deref() else {
+                            continue;
+                        };
                         if !changed.contains(&path)
                             && p.stamp
                                 .as_ref()
@@ -102,18 +126,31 @@ impl Viewer {
                 for (i, ds) in indices.iter().copied().zip(datasets) {
                     self.plots[i].update_data(ds, &mut removed);
                 }
-                if self
-                    .pwl
-                    .as_ref()
-                    .is_some_and(|draft| indices.contains(&draft.plot))
-                {
+                let mut closed = vec![false; self.plots.len()];
+                for &i in &affected_groups {
+                    let view = self.plots[i].group_view.as_ref().unwrap();
+                    match self.group_data(view) {
+                        Ok(data) => self.plots[i].update_data(data.into(), &mut removed),
+                        Err(reason) => {
+                            removed.push(format!("{} · {reason}", self.plots[i].data.name));
+                            closed[i] = true;
+                        }
+                    }
+                }
+                if self.pwl.as_ref().is_some_and(|draft| {
+                    indices.contains(&draft.plot) || affected_groups.contains(&draft.plot)
+                }) {
                     self.pwl = None;
                     out.push_str("catch {destroy .pwl}\n");
                 }
-                if indices.contains(&self.active) {
+                if indices.contains(&self.active) || affected_groups.contains(&self.active) {
                     out.push_str("closefilereports\n");
                 }
-                self.lists(out);
+                if closed.iter().any(|&c| c) {
+                    self.close_files(&closed, out);
+                } else {
+                    self.lists(out);
+                }
                 if !removed.is_empty() {
                     removed.sort();
                     removed.dedup();
@@ -316,6 +353,24 @@ impl Plot {
         new.source_id = self.source_id;
         new.file_title = self.file_title.take();
         new.derivation = self.derivation.take();
+        new.group_view = self.group_view.take();
+        new.group_lanes = new.group_view.as_ref().map_or_else(
+            || {
+                // Embedded workspaces store panel membership alongside their signal list.
+                let lookup = crate::browser::SignalLookup::new(&self.data);
+                let ids = (0..new.data.signals.len()).collect::<Vec<_>>();
+                if self.group_lanes.is_empty() {
+                    return vec![];
+                }
+                lookup
+                    .map(&new.data, &ids)
+                    .into_iter()
+                    .map(|old| old.and_then(|i| self.group_lanes.get(i).copied()))
+                    .collect::<Option<Vec<_>>>()
+                    .unwrap_or_default()
+            },
+            |v| v.lanes(&new.data),
+        );
         new.rf = self.rf.take().filter(|rf| rf.resolve(&new.data).is_ok());
         new.cursors = self.cursors;
         if !was_full {

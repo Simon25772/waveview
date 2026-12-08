@@ -1,7 +1,10 @@
 use super::model::{axis, fmt, sample, Page};
 use crate::{io::Values, render::Point};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke};
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Weak},
+};
 
 const GRID: Color32 = Color32::from_rgb(43, 57, 67);
 const MUTED: Color32 = Color32::from_rgb(157, 175, 188);
@@ -38,13 +41,58 @@ pub struct Chart {
     last_click: Option<Pos2>,
     context_row: Option<usize>,
     canvas_id: Option<egui::Id>,
+    group_bands: Option<(Weak<super::Run>, Vec<usize>, Arc<GroupBands>)>,
+    pub(super) group_drop: Option<(usize, Vec<usize>)>,
     pub marker: usize,
     pub snap: bool,
+}
+
+struct GroupBands {
+    tracks: Vec<(usize, usize)>,
+    ordered: bool,
+    max_members: usize,
+    ids: Vec<Vec<usize>>,
+    bounds: Vec<Option<(f64, f64)>>,
+}
+
+impl GroupBands {
+    fn from_page(p: &Page) -> Option<Self> {
+        if !p.overlay || p.group_lanes.is_empty() {
+            return None;
+        }
+        let mut bands = Self {
+            tracks: vec![],
+            ordered: true,
+            max_members: 0,
+            ids: vec![],
+            bounds: vec![],
+        };
+        let mut rows = HashMap::new();
+        for &id in &p.shown {
+            let &(signal, _) = p.group_lanes.get(id)?;
+            let row = *rows.entry(signal).or_insert_with(|| {
+                bands.bounds.push(None);
+                bands.ids.push(vec![]);
+                bands.ids.len() - 1
+            });
+            let offset = bands.ids[row].len();
+            bands.ids[row].push(id);
+            bands.ordered &= bands.tracks.last().is_none_or(|prev| prev.0 <= row);
+            bands.tracks.push((row, offset));
+            bands.max_members = bands.max_members.max(offset + 1);
+            if let Some((lo, hi)) = p.run.indexes[id].bounds(&p.run.data.signals[id]) {
+                let old = bands.bounds[row].unwrap_or((lo, hi));
+                bands.bounds[row] = Some((old.0.min(lo), old.1.max(hi)));
+            }
+        }
+        Some(bands)
+    }
 }
 
 impl Chart {
     pub fn reset(&mut self) {
         self.cache = HashMap::new();
+        self.group_bands = None;
         self.rf = Default::default();
         self.last_click = None;
         self.context_row = None;
@@ -147,8 +195,26 @@ impl Chart {
                 }
             }
         }
-        let rows = if p.overlay { 1 } else { p.shown.len().max(1) };
-        let min_row_height = if p.fit_rows { 24. } else { 95. };
+        if p.overlay && !p.group_lanes.is_empty() {
+            if self.group_bands.as_ref().is_none_or(|(run, shown, _)| {
+                run.as_ptr() != Arc::as_ptr(&p.run) || shown != &p.shown
+            }) {
+                self.group_bands = GroupBands::from_page(p)
+                    .map(|b| (Arc::downgrade(&p.run), p.shown.clone(), Arc::new(b)));
+            }
+        } else {
+            self.group_bands = None;
+        }
+        let groups = self.group_bands.as_ref().map(|(_, _, g)| Arc::clone(g));
+        let rows = groups
+            .as_ref()
+            .map(|g| g.ids.len().max(1))
+            .unwrap_or_else(|| if p.overlay { 1 } else { p.shown.len().max(1) });
+        let min_row_height: f32 = if p.fit_rows { 24. } else { 95. };
+        let min_row_height = groups
+            .as_ref()
+            .map(|g| g.max_members)
+            .map_or(min_row_height, |n| min_row_height.max(n as f32 * 22. + 12.));
         let height = full.y.max(min_row_height * rows as f32 + 34.);
         egui::ScrollArea::vertical()
             .id_salt("signal_rows")
@@ -180,7 +246,20 @@ impl Chart {
                 let row_h = plot.height() / rows as f32;
                 painter.rect_filled(rect, 0., Color32::from_rgb(19, 27, 33));
                 let active_row = |pos: Pos2| {
-                    if p.overlay {
+                    if let Some(groups) = &groups {
+                        let row = ((pos.y - plot.top()) / row_h).floor().max(0.) as usize;
+                        groups.ids.get(row).and_then(|ids| {
+                            let offset = ((pos.y - plot.top() - row as f32 * row_h - 5.) / 22.)
+                                .max(0.) as usize;
+                            if pos.x < plot.left() {
+                                ids.get(offset.min(ids.len() - 1)).copied()
+                            } else {
+                                p.highlight
+                                    .filter(|id| ids.contains(id))
+                                    .or_else(|| ids.first().copied())
+                            }
+                        })
+                    } else if p.overlay {
                         p.highlight
                     } else {
                         let row = ((pos.y - plot.top()) / row_h).floor().max(0.) as usize;
@@ -211,7 +290,7 @@ impl Chart {
                         MUTED,
                     );
                 }
-                let bounds = if p.overlay {
+                let bounds = if p.overlay && groups.is_none() {
                     p.shown
                         .iter()
                         .filter_map(|&i| p.run.indexes[i].bounds(&p.run.data.signals[i]))
@@ -222,6 +301,12 @@ impl Chart {
                 let visible = painter.clip_rect();
                 let lanes = if !visible.intersects(plot) {
                     0..0
+                } else if let Some(g) = groups.as_ref().filter(|g| g.ordered) {
+                    let row_at = |y: f32| ((y - plot.top()) / row_h).floor().max(0.) as usize;
+                    g.tracks
+                        .partition_point(|(r, _)| *r < row_at(visible.top()))
+                        ..g.tracks
+                            .partition_point(|(r, _)| *r <= row_at(visible.bottom()))
                 } else if p.overlay {
                     0..p.shown.len()
                 } else {
@@ -239,7 +324,11 @@ impl Chart {
                     self.cache.retain(|id, _| keep.contains(id));
                 }
                 for (r, &id) in lanes.zip(visible_ids) {
-                    let top = plot.top() + if p.overlay { 0. } else { r as f32 * row_h };
+                    let (row, legend_index) = groups
+                        .as_ref()
+                        .map(|g| g.tracks[r])
+                        .unwrap_or_else(|| if p.overlay { (0, r) } else { (r, 0) });
+                    let top = plot.top() + row as f32 * row_h;
                     let band =
                         Rect::from_min_max(pos2(plot.left(), top), pos2(plot.right(), top + row_h));
                     if !visible.intersects(band) {
@@ -252,7 +341,10 @@ impl Chart {
                     let (min, max) = if !p.overlay && logic_width > 0 {
                         (0., 1.)
                     } else {
-                        bounds
+                        groups
+                            .as_ref()
+                            .and_then(|g| g.bounds[row])
+                            .or(bounds)
                             .or_else(|| p.run.indexes[id].bounds(s))
                             .unwrap_or((0., 1.))
                     };
@@ -265,7 +357,7 @@ impl Chart {
                             band.center().y
                         }
                     };
-                    if !p.overlay || r == 0 {
+                    if legend_index == 0 {
                         painter.line_segment(
                             [pos2(rect.left(), top), pos2(plot.right(), top)],
                             Stroke::new(1_f32, GRID),
@@ -295,7 +387,7 @@ impl Chart {
                         }
                     }
                     let text = if p.overlay {
-                        top + 6. + r as f32 * 22.
+                        top + 6. + legend_index as f32 * 22.
                     } else {
                         band.center().y - 11.
                     };
@@ -482,6 +574,21 @@ impl Chart {
                 }
                 let pos = response.interact_pointer_pos();
                 let row = pos.and_then(active_row);
+                if response
+                    .dnd_hover_payload::<super::grouping::GroupDrag>()
+                    .is_some()
+                {
+                    painter.rect_stroke(
+                        plot,
+                        0.,
+                        Stroke::new(2_f32, CURSORS[1]),
+                        egui::StrokeKind::Inside,
+                    );
+                    if let Some(data) = response.dnd_release_payload::<super::grouping::GroupDrag>()
+                    {
+                        self.group_drop = Some((data.0, data.1.clone()));
+                    }
+                }
                 let run_id = std::sync::Arc::as_ptr(&p.run) as usize;
                 if response
                     .dnd_hover_payload::<(usize, Vec<usize>)>()
@@ -765,7 +872,7 @@ fn scrolling_releases_geometry_for_lanes_outside_the_viewport() {
                 .map(|i| Signal {
                     name: format!("V{i}"),
                     x: xs.clone(),
-                    y: Values::Analog(vec![1., 2., 1.]),
+                    y: Values::analog(vec![1., 2., 1.]),
                 })
                 .collect(),
         },

@@ -1,5 +1,5 @@
 use super::{Dataset, LogicSamples, Signal, Values};
-use std::{collections::HashSet, path::Path};
+use std::{collections::HashSet, path::Path, sync::Arc};
 use wellen::{SignalValue, TimescaleUnit};
 
 pub(super) fn read(path: &Path) -> Result<Vec<Dataset>, String> {
@@ -36,7 +36,7 @@ pub(super) fn read(path: &Path) -> Result<Vec<Dataset>, String> {
         let s = wave.get_signal(id).ok_or("Missing HDL signal data")?;
         let mut x = Vec::new();
         let mut y = if real {
-            Values::Analog(Vec::new())
+            Values::analog(Vec::new())
         } else {
             Values::Logic(LogicSamples::default())
         };
@@ -49,7 +49,7 @@ pub(super) fn read(path: &Path) -> Result<Vec<Dataset>, String> {
                     * factor,
             );
             match (&mut y, value) {
-                (Values::Analog(v), SignalValue::Real(value)) => v.push(value),
+                (Values::Analog(v), SignalValue::Real(value)) => Arc::make_mut(v).push(value),
                 (Values::Logic(v), SignalValue::String(label)) => v.push_str(label),
                 (Values::Logic(v), bits) if bits.bits().is_some() => {
                     let mut label = bits.to_string().into_bytes();

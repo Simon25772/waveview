@@ -70,10 +70,7 @@ impl Viewer {
                 let data = e.stimulus.dataset(&self.plots[plot].data.unit)?;
                 if action == "write" {
                     let path = Path::new(arg(3)?);
-                    session::check_destination(
-                        path,
-                        self.plots.iter().filter_map(|p| p.path.as_deref()),
-                    )?;
+                    session::check_destination(path, self.source_paths())?;
                     io::write_traces(path, &data, &[0], "pwl")?;
                     writeln!(
                         out,

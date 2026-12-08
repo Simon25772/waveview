@@ -353,7 +353,7 @@ pub(super) fn indexed_out(s: &str) -> Result<Vec<Dataset>, String> {
             (".index", 4) => {
                 let kind = words[3].to_ascii_lowercase();
                 let y = match kind.as_str() {
-                    "v" | "i" => Values::Analog(vec![]),
+                    "v" | "i" => Values::analog(vec![]),
                     "l" => Values::Logic(LogicSamples::default()),
                     _ => return Err("Invalid OUT node type".into()),
                 };
@@ -388,7 +388,7 @@ pub(super) fn indexed_out(s: &str) -> Result<Vec<Dataset>, String> {
                 x.push(tick.ok_or("Missing OUT timestamp")?);
                 match y {
                     Values::Analog(v) => {
-                        v.push(number(&words[1])? * if kind == "v" { volts } else { amps })
+                        Arc::make_mut(v).push(number(&words[1])? * if kind == "v" { volts } else { amps })
                     }
                     Values::Logic(v) => v.push_str(match words[1].to_ascii_lowercase().as_str() {
                         "0" => "0",

@@ -420,6 +420,124 @@ set result [catch {
     }
     waitfor {expr {[llength [.pane.left.tree children {}]]==2 && [string first {文件 C.raw} $browserFiles]<0}}
     puts "X11 file menu passed: right-click targeting, title toggle/edit/copy, properties, directory table, disk reload, file chooser, confirmation, empty browser and reopen, matched signals across two plots, missing signals on reload"
+    # Two differently scaled copies and an unrelated third file exercise actual plotted values.
+    remote {
+        after 100 {.__tk__messagebox.ok invoke}
+        menuChoose [browserItem $browserFile 0] {Close All}
+    }
+    waitfor {expr {![llength $browserRoots]}}
+    set data [readfile [file join $fixtures ramp.raw]]
+    foreach {name body} [list reference.raw $data corner.raw [string map [list "\n 3\n" "\n 30\n" "v(out)" "v(aux)"] $data] excluded.raw $data] {
+        set path [file join $work $name]
+        set temp [dict get {reference.raw 25 corner.raw 85 excluded.raw 125} $name]
+        set body [string map [list {Transient Analysis} "Transient Analysis · temp=$temp"] $body]
+        set fd [open $path w]; puts -nonewline $fd $body; close $fd
+        command browse_file $path
+    }
+    remote {menuChoose [browserItem 0 0] {File Grouping}}
+    waitfor {expr {[winfo exists .filegroup.rows] && [.filegroup.rows size]==3}}
+    remote {
+        if {$groupUpdate || [llength [.filegroup.rows curselection]]} {error "Unexpected initial grouping selection"}
+        .filegroup.buttons.select invoke
+        if {[.filegroup.pick.params get 0] ne "temp"} {error "Sweep parameter list missing temp"}
+        .filegroup.pick.params selection set 0
+        .filegroup.pick.mode2 invoke
+        set ::groupMin 20;set ::groupMax 90
+        .filegroup.pick.apply invoke
+        .filegroup.pick.ok invoke
+    }
+    waitfor {expr {[.filegroup.rows curselection] eq {0 1}}}
+    remote {
+        .filegroup.pick.cancel invoke
+        .filegroup.buttons.group invoke
+    }
+    waitfor {expr {[string match {(1)*} [.filegroup.rows get 0]] && [string match {(1)*} [.filegroup.rows get 1]]}}
+    remote {
+        if {[string match {(1)*} [.filegroup.rows get 2]] || [llength $shown]} {error "Grouping changed unrelated files or plotted prematurely"}
+        .filegroup.buttons.close invoke
+    }
+    command browse_scope 0 1
+    remote {
+        .pane.left.names selection set 0
+        set box .pane.left.names
+        lassign [$box bbox 0] x y w h
+        set x [expr {$x+3}];set y [expr {$y+$h/2}]
+        foreach delay {0 90} {
+            event generate $box <ButtonPress-1> -x $x -y $y -time [expr {2000+$delay}]
+            event generate $box <ButtonRelease-1> -x $x -y $y -time [expr {2030+$delay}]
+        }
+    }
+    waitfor {expr {$overlay && [llength $shown]==2 && [llength $browserRows]==3 && $browserFile==0}}
+    foreach {id value} {0 3 1 30} {
+        remote [list request samples $id 0]
+        waitfor [list expr "\[winfo exists .samples.table\] && \[lindex \[.samples.table item \[lindex \[.samples.table children {}\] end\] -values\] end\]==$value"]
+        remote {destroy .samples}
+    }
+    command plot_signals 0 1
+    waitfor {expr {[llength $shown]==3 && [llength $names]==3 && [string match {*v(out)*reference.raw*} [lindex $names 2]]}}
+    remote {
+        proc groupPanelLabels {} {
+            set ys {}
+            foreach name $::names {
+                foreach item [.pane.chart find withtag wave] {
+                    if {[.pane.chart type $item] eq "text" && [.pane.chart itemcget $item -text] eq $name} {
+                        lappend ys [lindex [.pane.chart coords $item] 1];break
+                    }
+                }
+            }
+            if {[llength $ys] != 3 || [lindex $ys 1]-[lindex $ys 0] > 25 || [lindex $ys 2]-[lindex $ys 1] < 50} {
+                error "Grouped signals are not split into independent panels: $ys"
+            }
+        }
+        groupPanelLabels
+    }
+    set groupSession [file join $work group.wvr]
+    remote [list request save $groupSession]; filecopyready $groupSession
+    set embedded [file join $work group.wvs]
+    remote [list request workspace $embedded];filecopyready $embedded
+    command open $embedded
+    waitfor {expr {$overlay && [llength $shown]==3}}
+    remote {groupPanelLabels}
+    command open $groupSession
+    waitfor {expr {$overlay && [llength $shown]==3 && [string match {(1)*reference.raw*} [.pane.left.tree item [browserItem 0 0] -text]]}}
+    remote {
+        menuChoose [browserItem 0 0] {File Grouping}
+    }
+    waitfor {expr {[winfo exists .filegroup.rows]}}
+    remote {
+        .filegroup.rows selection set 1
+        .filegroup.update invoke
+        .filegroup.buttons.ungroup invoke
+    }
+    waitfor {expr {![string match {(1)*} [.filegroup.rows get 1]] && [llength $shown]==2 && [string first corner.raw $names]<0}}
+    remote {.filegroup.buttons.close invoke}
+    command open $groupSession
+    waitfor {expr {$overlay && [llength $shown]==3}}
+    remote {menuChoose [browserItem 0 0] {File Grouping}}
+    waitfor {expr {[winfo exists .filegroup.rows]}}
+    remote {
+        if {!$groupUpdate} {.filegroup.update invoke}
+        .filegroup.rows selection set 0
+        .filegroup.buttons.ungroup invoke
+    }
+    waitfor {expr {[llength $shown]==1 && [string match {*v(in)*corner.raw*} [lindex $names 0]]}}
+    remote {.filegroup.buttons.close invoke}
+    set member [file join $work corner.raw]
+    set before [readfile $member]
+    remote [list request csv $member]
+    waitfor {expr {!$requestBusy && ![llength $requests]}}
+    if {[readfile $member] ne $before} {error "Comparison export overwrote a source file"}
+    set f [open "$member.new" w]; puts -nonewline $f [string map [list "\n 30\n" "\n 42\n"] $before]; close $f
+    file rename -force "$member.new" $member
+    remote {menuChoose [browserItem 1 0] {Update WDF}}
+    waitfor {expr {[winfo exists .__tk__messagebox.ok]}}
+    remote {.__tk__messagebox.ok invoke}
+    waitfor {expr {!$requestBusy && ![llength $requests]}}
+    remote {request samples 0 0}
+    waitfor {expr {[winfo exists .samples.table] && [lindex [.samples.table item [lindex [.samples.table children {}] end] -values] end]==42}}
+    remote {destroy .samples; after 100 {.__tk__messagebox.ok invoke};menuChoose [browserItem 1 0] {Close This File}}
+    waitfor {expr {[llength $browserRows]==2 && [string first corner.raw $browserFiles]<0}}
+    puts "X11 File Grouping passed: real popup selection, grouped double-click, both sample values 3 and 30, independent panels, sweep range, excluded file, .wvr/.wvs restore, ungroup first member, protected export, reload to 42 and close source"
     puts "X11 passed: waveform navigation keys, RF zoom history, mouse, cursors, measurements, sample table, calculator, synchronized plots, portable session, PWL editing, CSV/SVG/MAT/PNG/PDF, digital signals, Polar/Smith geometry and RF session round-trip"
 } message options]
 catch {send -async $target {after idle {destroy .}}}

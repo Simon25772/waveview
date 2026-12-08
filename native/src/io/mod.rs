@@ -34,8 +34,14 @@ pub use legacy::{read_legacy_session, write_portable_session, LegacyView};
 
 #[derive(Debug, Clone)]
 pub enum Values {
-    Analog(Vec<f64>),
+    Analog(Arc<Vec<f64>>),
     Logic(LogicSamples),
+}
+
+impl Values {
+    pub fn analog(values: Vec<f64>) -> Self {
+        Self::Analog(Arc::new(values))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -50,6 +56,20 @@ pub struct Dataset {
     pub name: String,
     pub unit: String,
     pub signals: Vec<Signal>,
+}
+
+/// Read the sweep conditions encoded in the plot titles emitted by the waveform readers.
+pub fn sweep_parameters(title: &str) -> Vec<(String, f64)> {
+    let Some((_, text)) = title.rsplit_once(" · ") else {
+        return vec![];
+    };
+    text.split(',')
+        .map(|field| {
+            let (k, v) = field.trim().split_once('=')?;
+            Some((k.to_owned(), v.parse().ok()?))
+        })
+        .collect::<Option<_>>()
+        .unwrap_or_default()
 }
 
 pub fn load(path: &Path) -> Result<Vec<Dataset>, String> {
@@ -241,7 +261,7 @@ fn analog(name: String, x: &Arc<[f64]>, y: Vec<f64>) -> Signal {
     Signal {
         name,
         x: Arc::clone(x),
-        y: Values::Analog(y),
+        y: Values::analog(y),
     }
 }
 

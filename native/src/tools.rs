@@ -22,7 +22,7 @@ fn series(name: String, x: Arc<[f64]>, y: Vec<f64>) -> Signal {
     Signal {
         name,
         x,
-        y: Values::Analog(y),
+        y: Values::analog(y),
     }
 }
 

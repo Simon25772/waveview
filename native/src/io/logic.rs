@@ -2,7 +2,7 @@ use std::{collections::HashMap, ops::Index, sync::Arc};
 
 /// Four-state signals use one byte per event; wide buses intern repeated words.
 #[derive(Debug, Clone)]
-pub struct LogicSamples(Storage);
+pub struct LogicSamples(Arc<Storage>);
 
 #[derive(Debug, Clone)]
 enum Storage {
@@ -18,18 +18,18 @@ const BITS: [&str; 4] = ["0", "1", "x", "z"];
 
 impl Default for LogicSamples {
     fn default() -> Self {
-        Self(Storage::Bits(Vec::new()))
+        Self(Arc::new(Storage::Bits(Vec::new())))
     }
 }
 impl LogicSamples {
     pub fn len(&self) -> usize {
-        match &self.0 {
+        match self.0.as_ref() {
             Storage::Bits(b) => b.len(),
             Storage::Words { ids, .. } => ids.len(),
         }
     }
     pub fn max_width(&self) -> usize {
-        match &self.0 {
+        match self.0.as_ref() {
             Storage::Bits(_) => 1,
             Storage::Words { words, .. } => words.iter().map(|word| word.len()).max().unwrap_or(1),
         }
@@ -38,7 +38,7 @@ impl LogicSamples {
         self.len() == 0
     }
     pub fn get(&self, i: usize) -> Option<&str> {
-        match &self.0 {
+        match self.0.as_ref() {
             Storage::Bits(b) => b.get(i).map(|&v| BITS[v as usize]),
             Storage::Words { ids, words, .. } => ids.get(i).map(|&j| words[j].as_ref()),
         }
@@ -50,13 +50,14 @@ impl LogicSamples {
         self.push_str(&s)
     }
     pub fn push_str(&mut self, s: &str) {
-        if let Storage::Bits(b) = &mut self.0 {
+        let storage = Arc::make_mut(&mut self.0);
+        if let Storage::Bits(b) = storage {
             if let Some(k) = BITS.iter().position(|v| *v == s) {
                 b.push(k as u8);
                 return;
             }
             let words: Vec<Arc<str>> = BITS.iter().map(|v| Arc::from(*v)).collect();
-            self.0 = Storage::Words {
+            *storage = Storage::Words {
                 ids: b.iter().map(|x| *x as usize).collect(),
                 lookup: words
                     .iter()
@@ -67,7 +68,7 @@ impl LogicSamples {
                 words,
             };
         }
-        if let Storage::Words { ids, words, lookup } = &mut self.0 {
+        if let Storage::Words { ids, words, lookup } = storage {
             let key = if let Some(&k) = lookup.get(s) {
                 k
             } else {

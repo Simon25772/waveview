@@ -157,7 +157,7 @@ fn samples<'a>(
             let i = signals.len();
             ids.insert(f[0].to_string(), i);
             let y = match f[2].as_ref() {
-                "analog" => Values::Analog(vec![]),
+                "analog" => Values::analog(vec![]),
                 "digital" | "bus" => Values::Logic(LogicSamples::default()),
                 _ => return Err("Unknown signal kind".into()),
             };
@@ -183,7 +183,7 @@ fn samples<'a>(
         }
         axes[i].push(x);
         match &mut sig.y {
-            Values::Analog(y) => y.push(number(&f[5])?),
+            Values::Analog(y) => Arc::make_mut(y).push(number(&f[5])?),
             Values::Logic(y) => {
                 if f[5].is_empty()
                     || !f[5].bytes().all(|b| b"01xz".contains(&b))

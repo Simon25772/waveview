@@ -43,6 +43,7 @@ pub fn svg(
         session::Radix::Binary,
     )
 }
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn svg_view(
     path: &Path,
@@ -54,6 +55,21 @@ pub fn svg_view(
     log: bool,
     radix: session::Radix,
 ) -> Result<(), String> {
+    svg_view_lanes(path, data, shown, range, cursors, overlay, log, radix, &[])
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn svg_view_lanes(
+    path: &Path,
+    data: &Dataset,
+    shown: &[usize],
+    range: [f64; 2],
+    cursors: [Option<f64>; 2],
+    overlay: bool,
+    log: bool,
+    radix: session::Radix,
+    lanes: &[(usize, usize)],
+) -> Result<(), String> {
     let [lo, hi] = range;
     if !lo.is_finite()
         || !hi.is_finite()
@@ -64,11 +80,46 @@ pub fn svg_view(
         return Err("请选择有效的信号和横轴范围".into());
     }
     let width = 1200.;
-    let left = 164.;
+    let left = if lanes.is_empty() {
+        164.
+    } else {
+        let longest = shown
+            .iter()
+            .map(|&i| data.signals[i].name.chars().count())
+            .max()
+            .unwrap_or(0);
+        (longest as f64 * 7.5 + 88.).clamp(204., 520.)
+    };
     let right = 1175.;
     let top = 48.;
-    let rows = if overlay { 1 } else { shown.len() };
-    let lane = if overlay { 360. } else { 112. };
+    if !lanes.is_empty() && lanes.len() != data.signals.len() {
+        return Err("分组导出缺少面板信息".into());
+    }
+    let grouped = overlay && !lanes.is_empty();
+    let mut panel_ids = std::collections::HashMap::new();
+    let mut counts = Vec::new();
+    let mut positions = Vec::with_capacity(shown.len());
+    for (i, &id) in shown.iter().enumerate() {
+        let key = if grouped {
+            lanes[id].0
+        } else if overlay {
+            0
+        } else {
+            i
+        };
+        let row = *panel_ids.entry(key).or_insert_with(|| {
+            counts.push(0);
+            counts.len() - 1
+        });
+        positions.push((row, counts[row]));
+        counts[row] += 1;
+    }
+    let rows = counts.len();
+    let lane = if overlay && !grouped {
+        360.
+    } else {
+        112.0_f64.max((counts.iter().max().copied().unwrap_or(1) * 15 + 18) as f64)
+    };
     let bottom = top + lane * rows as f64;
     let height = bottom + 46.;
     let axis = session::Axis::new(range, log);
@@ -93,18 +144,21 @@ pub fn svg_view(
             (s, ix)
         })
         .collect();
-    let combined = traces
-        .iter()
-        .filter(|(s, _)| matches!(&s.y, Values::Analog(_)))
-        .filter_map(|(s, ix)| ix.bounds(s))
-        .fold(None, |prev: Option<(f64, f64)>, (a, b)| {
-            Some(prev.map_or((a, b), |(l, h)| (l.min(a), h.max(b))))
-        });
+    let mut bounds = vec![None; rows];
+    for ((s, index), &(row, _)) in traces.iter().zip(&positions) {
+        if matches!(s.y, Values::Analog(_)) {
+            if let Some((a, b)) = index.bounds(s) {
+                let value: Option<(f64, f64)> = bounds[row];
+                bounds[row] = Some(value.map_or((a, b), |(lo, hi)| (a.min(lo), b.max(hi))));
+            }
+        }
+    }
     for (i, (s, index)) in traces.iter().enumerate() {
-        let off = top + if overlay { 0. } else { lane * i as f64 };
+        let (row, line) = positions[i];
+        let off = top + lane * row as f64;
         let colour = COLORS[i % COLORS.len()];
         let label = if overlay {
-            top + 15. + 15. * i as f64
+            off + 15. + 15. * line as f64
         } else {
             off + lane / 2.
         };
@@ -116,8 +170,7 @@ pub fn svg_view(
         .unwrap();
         match &s.y {
             Values::Analog(_) => {
-                let bounds = if overlay { combined } else { index.bounds(s) };
-                if let Some((min, max)) = bounds {
+                if let Some((min, max)) = bounds[row] {
                     let v = |y: f64| {
                         off + lane
                             * (if max == min {
@@ -150,8 +203,9 @@ pub fn svg_view(
                         }
                     }
                     write!(doc,r##"<path d="{points}" fill="none" stroke="{colour}" stroke-width="1.25"/>"##).unwrap();
-                    if !overlay {
-                        write!(doc,r##"</g><text x="158" text-anchor="end" y="{}">{max:.3e}</text><text x="158" text-anchor="end" y="{}">{min:.3e}</text><g>"##,off+lane*0.12,off+lane*0.9).unwrap();
+                    if !overlay || grouped && line == 0 {
+                        let axis_label = left - 6.;
+                        write!(doc,r##"</g><text x="{axis_label}" text-anchor="end" y="{}">{max:.3e}</text><text x="{axis_label}" text-anchor="end" y="{}">{min:.3e}</text><g>"##,off+lane*0.12,off+lane*0.9).unwrap();
                     }
                 }
             }
@@ -676,7 +730,7 @@ mod rf_tests {
             .map(|(n, y)| crate::io::Signal {
                 name: n.into(),
                 x: axis.clone(),
-                y: Values::Analog(y),
+                y: Values::analog(y),
             })
             .collect();
         d.unit = "Hz".into();

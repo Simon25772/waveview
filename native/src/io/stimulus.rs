@@ -174,7 +174,7 @@ pub(super) fn read(s: &str) -> Result<Vec<Dataset>, String> {
         signals.push(Signal {
             name: name.into(),
             x: x.into(),
-            y: Values::Analog(y),
+            y: Values::analog(y),
         });
     }
     if signals.is_empty() {

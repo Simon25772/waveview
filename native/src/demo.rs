@@ -28,12 +28,12 @@ pub fn dataset() -> Dataset {
             Signal {
                 name: "v(in)".into(),
                 x: x.clone(),
-                y: Values::Analog(input),
+                y: Values::analog(input),
             },
             Signal {
                 name: "v(out)".into(),
                 x,
-                y: Values::Analog(output),
+                y: Values::analog(output),
             },
             Signal {
                 name: "top.clock".into(),

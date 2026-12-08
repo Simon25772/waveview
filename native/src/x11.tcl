@@ -52,13 +52,19 @@ proc savefile {kind ext} {
     if {$path ne {}} {
         if {$kind eq "pwl"} {
             set sel [.pane.left.names curselection]
-            if {[llength $sel]} {set id [lindex $::ids [lindex $sel 0]]} elseif {[llength $::shown]} {set id [lindex $::shown 0]} else {set ::status 请选择模拟信号;return}
+            if {[llength $sel]} {set id [chartSignal [lindex $::ids [lindex $sel 0]]]} elseif {[llength $::shown]} {set id [lindex $::shown 0]} else {set ::status 请选择模拟信号;return}
             request pwl $path $id
         } else {request $kind $path}
     }
 }
+proc chartSignal {i} {
+    if {![llength $::groupSignalMap]} {return $i}
+    return [lindex $::groupSignalMap $i]
+}
 proc setnames {names labels selected} {
     set ::names $names
+    set ::sourceNames $names
+    set ::groupSignalMap {}
     set ::signalLabels [expr {[llength $labels] ? $labels : $names}]
     set ::shown $selected
 }
@@ -75,11 +81,11 @@ proc populate {} {
     set query [string tolower $::filter]
     for {set pos 0} {$pos<$n} {incr pos} {
         set i [lindex $::browserMembers $pos]
-        set name [lindex $::names $i]
+        set name [lindex $::sourceNames $i]
         if {$query ne {} && [string first $query [string tolower $name]]<0 && ![string match -nocase $query $name]} continue
         if {[dict exists $selected $i]} {lappend restore [llength $::ids]}
         lappend ::ids $i
-        lappend entries "[expr {[dict exists $shown $i] ? {✓  } : {    }}][lindex $::signalLabels $i]"
+        lappend entries "[expr {[dict exists $shown [chartSignal $i]] ? {✓  } : {    }}][lindex $::signalLabels $i]"
     }
     set top [lindex [$box yview] 0]
     $box delete 0 end
@@ -88,6 +94,7 @@ proc populate {} {
     $box yview moveto $top
 }
 proc refreshselected {index} {
+    if {[llength $::groupSignalMap]} {populate;return}
     set pos [lsearch -exact $::ids $index]
     if {$pos < 0} {return}
     set box .pane.left.names
@@ -102,7 +109,7 @@ proc refreshselected {index} {
 }
 proc analyze {op} {
     set chosen [.pane.left.names curselection]
-    if {[llength $chosen]} {set index [lindex $::ids [lindex $chosen 0]]} elseif {[llength $::shown]} {set index [lindex $::shown 0]} else {set ::status 请选择一个信号; return}
+    if {[llength $chosen]} {set index [chartSignal [lindex $::ids [lindex $chosen 0]]]} elseif {[llength $::shown]} {set index [lindex $::shown 0]} else {set ::status 请选择一个信号; return}
     if {$op eq "pwl"} {request pwledit open $index;return}
     if {$op eq "samples"} {request samples $index 0;return}
     if {$op eq "measure"} {request measure $index;return}
@@ -292,7 +299,10 @@ proc rfapply {mode} {
 }
 proc toggle {} {
     set i [.pane.left.names curselection]
-    if {$i ne {}} {request toggle [lindex $::ids [lindex $i 0]]}
+    if {$i ne {}} {
+        set id [chartSignal [lindex $::ids [lindex $i 0]]]
+        if {$id >= 0} {request toggle $id} else {browserPlotSelection}
+    }
 }
 proc dimensions {} {request draw [winfo width .pane.chart] [winfo height .pane.chart]}
 proc redrawsoon {} {
@@ -303,7 +313,7 @@ proc pick {x which} {request pick $x $which}
 proc stepcursor {direction} {
     set row [lindex [.pane.left.names curselection] 0]
     set signal -1
-    if {$row ne {}} {set signal [lindex $::ids $row]}
+    if {$row ne {}} {set signal [chartSignal [lindex $::ids $row]]}
     request stepcursor $direction $::active $signal
 }
 proc panstart {x} {set ::dragx $x}
@@ -361,12 +371,14 @@ proc choosecompare {} {
 }
 proc movechoice {dir} {
     set selected [.pane.left.names curselection]
-    if {[llength $selected]} {request move [lindex $::ids [lindex $selected 0]] $dir}
+    if {[llength $selected]} {request move [chartSignal [lindex $::ids [lindex $selected 0]]] $dir}
 }
 proc network {} {fileevent stdin readable receive; request ready}
 set status {}
 set filter {}
 set names {}
+set sourceNames {}
+set groupSignalMap {}
 set shown {}
 set active A
 set overlay 0

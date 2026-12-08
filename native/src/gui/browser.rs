@@ -19,6 +19,9 @@ pub(super) struct BrowserTree {
 }
 
 impl BrowserTree {
+    pub(super) fn label(&self, file: usize) -> Option<String> {
+        self.labels.get(file).filter(|s| !s.is_empty()).cloned()
+    }
     fn update(&mut self, pages: &[Page], active: usize) {
         if self.runs.len() != pages.len()
             || self
@@ -114,7 +117,7 @@ impl BrowserTree {
 
 impl App {
     fn hierarchy_view(&mut self, ui: &mut egui::Ui) {
-        let inspected = self.file_menu.inspected.unwrap_or(self.active);
+        let inspected = self.browsing_page();
         self.browser_tree.update(&self.pages, inspected);
         let mut chosen = None;
         let mut inspect = None;
@@ -145,8 +148,14 @@ impl App {
                             }
                         }
                         let label = if scope == 0 {
-                            self.file_menu
-                                .label(&self.browser_tree.labels[file], &page.run)
+                            let base = self
+                                .file_menu
+                                .label(&self.browser_tree.labels[file], &page.run);
+                            page.run
+                                .source
+                                .as_deref()
+                                .and_then(|p| self.grouping.groups.number(p))
+                                .map_or_else(|| base.clone(), |n| format!("({n}) {base}"))
                         } else {
                             node.label.clone()
                         };
@@ -184,7 +193,20 @@ impl App {
                         if response.drag_started() {
                             let ids: Vec<usize> =
                                 page.run.hierarchy.dragged_signals(scope).collect();
-                            response.dnd_set_drag_payload((Arc::as_ptr(&page.run) as usize, ids));
+                            if page
+                                .run
+                                .source
+                                .as_deref()
+                                .is_some_and(|p| self.grouping.groups.number(p).is_some())
+                            {
+                                response.dnd_set_drag_payload(super::grouping::GroupDrag(
+                                    Arc::as_ptr(&page.run) as usize,
+                                    ids,
+                                ));
+                            } else {
+                                response
+                                    .dnd_set_drag_payload((Arc::as_ptr(&page.run) as usize, ids));
+                            }
                         }
                     });
                 }
@@ -199,10 +221,16 @@ impl App {
         }
         if let Some((file, scope)) = chosen {
             let was_inspecting = self.file_menu.inspected.take().is_some();
-            if file != self.active {
+            let prior = inspected;
+            if file != self.active && !self.choose_group_member(file) {
                 self.select_page(file);
             }
-            self.refresh_filter |= was_inspecting;
+            if prior != file {
+                self.browser_tree.last_signal_click = None;
+                self.highlighted.clear();
+                self.anchor = None;
+            }
+            self.refresh_filter |= was_inspecting || prior != file;
             let next = (scope != 0).then_some(scope);
             if next != self.scope {
                 self.scope = next;
@@ -214,8 +242,7 @@ impl App {
         }
     }
     pub(super) fn choose_sibling_view(&mut self, ui: &mut egui::Ui) {
-        self.browser_tree
-            .update(&self.pages, self.file_menu.inspected.unwrap_or(self.active));
+        self.browser_tree.update(&self.pages, self.browsing_page());
         let Some(group) = self
             .browser_tree
             .groups
@@ -246,12 +273,18 @@ impl App {
                 }
                 ui.separator();
                 ui.strong("信号列表");
-                let browser_page = self.file_menu.inspected.unwrap_or(self.active);
+                let browser_page = self.browsing_page();
                 let browser_scope = if self.file_menu.inspected.is_some() {
                     0
                 } else {
                     self.scope.unwrap_or(0)
                 };
+                let grouped = self.pages[browser_page]
+                    .run
+                    .source
+                    .as_deref()
+                    .is_some_and(|p| self.grouping.groups.number(p).is_some());
+                let mut group_add = vec![];
                 let p = &mut self.pages[browser_page];
                 self.refresh_filter |= ui
                     .add(
@@ -299,7 +332,11 @@ impl App {
                                 .copied()
                                 .filter(|id| !p.shown.contains(id))
                                 .collect::<Vec<_>>();
-                            p.shown.extend(extra);
+                            if grouped {
+                                group_add.extend(self.highlighted.iter().copied());
+                            } else {
+                                p.shown.extend(extra);
+                            }
                         }
                         if ui.button("隐藏高亮").clicked() {
                             p.shown.retain(|id| !self.highlighted.contains(id));
@@ -336,7 +373,11 @@ impl App {
                                     return;
                                 }
                                 if ui.checkbox(&mut visible, "").changed() {
-                                    p.toggle(id);
+                                    if grouped && visible {
+                                        group_add.push(id);
+                                    } else {
+                                        p.toggle(id);
+                                    }
                                     p.highlight = Some(id);
                                     self.highlighted.clear();
                                     self.highlighted.insert(id);
@@ -355,8 +396,17 @@ impl App {
                                     } else {
                                         vec![id]
                                     };
-                                    response
-                                        .dnd_set_drag_payload((Arc::as_ptr(&p.run) as usize, ids));
+                                    if grouped {
+                                        response.dnd_set_drag_payload(super::grouping::GroupDrag(
+                                            Arc::as_ptr(&p.run) as usize,
+                                            ids,
+                                        ));
+                                    } else {
+                                        response.dnd_set_drag_payload((
+                                            Arc::as_ptr(&p.run) as usize,
+                                            ids,
+                                        ));
+                                    }
                                 }
                                 if response.clicked() {
                                     let modifiers = ui.input(|input| input.modifiers);
@@ -396,7 +446,9 @@ impl App {
                                     if previous
                                         .is_some_and(|(last, at)| last == id && now - at <= delay)
                                     {
-                                        if !p.shown.contains(&id) {
+                                        if grouped {
+                                            group_add.push(id);
+                                        } else if !p.shown.contains(&id) {
                                             p.shown.push(id);
                                         }
                                     } else {
@@ -421,6 +473,9 @@ impl App {
                             });
                         }
                     });
+                if !group_add.is_empty() {
+                    self.plot_group_signals(browser_page, &group_add);
+                }
             });
     }
 }

@@ -15,6 +15,7 @@ use std::{
 };
 
 mod browser;
+mod grouping;
 mod pwl;
 mod stateye;
 
@@ -70,6 +71,8 @@ struct Plot {
     browser_id: u64,
     source_id: u64,
     file_title: Option<String>,
+    group_view: Option<crate::grouping::GroupView>,
+    group_lanes: Vec<(usize, usize)>,
     hierarchy: Arc<crate::browser::Hierarchy>,
     scope: usize,
     data: Arc<Dataset>,
@@ -128,6 +131,8 @@ impl Plot {
             browser_id: id,
             source_id: id,
             file_title: None,
+            group_view: None,
+            group_lanes: vec![],
             hierarchy,
             scope: 0,
             data,
@@ -146,6 +151,19 @@ impl Plot {
             log_x: false,
             radix: Radix::Binary,
         }
+    }
+    fn left_margin(&self, width: f64) -> f64 {
+        if self.group_lanes.is_empty() {
+            return LEFT;
+        }
+        // Reserve a separate column for source-qualified legend labels next to the Y axis.
+        let longest = self
+            .shown
+            .iter()
+            .map(|&i| self.data.signals[i].name.chars().take(45).count())
+            .max()
+            .unwrap_or(0);
+        (longest as f64 * 7.5 + 65.).clamp(LEFT, (width * 0.44).max(LEFT))
     }
     fn viewport(&self) -> Viewport {
         Viewport {
@@ -193,6 +211,12 @@ impl Plot {
     fn tab(&self) -> Tab {
         Tab {
             source: self.path.clone(),
+            group_view: self.group_view.clone(),
+            group_lanes: if self.group_view.is_some() {
+                vec![]
+            } else {
+                self.group_lanes.clone()
+            },
             plot: self.data.name.clone(),
             shown: self
                 .shown
@@ -236,6 +260,7 @@ fn draw_logic(
     a: f64,
     b: f64,
     width: f64,
+    left: f64,
     y: f64,
     h: f64,
     color: &str,
@@ -245,7 +270,7 @@ fn draw_logic(
     if s.x.is_empty() || values.is_empty() {
         return;
     }
-    let map = |t: f64| LEFT + width * axis.fraction(t).clamp(0., 1.);
+    let map = |t: f64| left + width * axis.fraction(t).clamp(0., 1.);
     let hi = y + h * 0.18;
     let low = y + h * 0.82;
     let middle = (hi + low) / 2.;
@@ -254,7 +279,7 @@ fn draw_logic(
     let mut points = String::new();
     while i < last {
         let x = map(s.x[i]);
-        let cutoff = axis.at((x - LEFT + 1.) / width);
+        let cutoff = axis.at((x - left + 1.) / width);
         let next = i + 1 + s.x[i + 1..last].partition_point(|&t| t < cutoff);
         let stop = map(s.x.get(next).copied().unwrap_or(b));
         let val = &values[next - 1];
@@ -329,6 +354,8 @@ fn rf_cursors(
 struct Viewer {
     plots: Vec<Plot>,
     show_file_titles: bool,
+    groups: crate::grouping::FileGroups,
+    group_browser: Option<u64>,
     directories: crate::browser::DirectoryIndex,
     startup_demo: Option<u64>,
     active: usize,
@@ -339,6 +366,16 @@ struct Viewer {
     pwl: Option<pwl::Draft>,
 }
 impl Viewer {
+    fn source_paths(&self) -> impl Iterator<Item = &Path> {
+        self.plots.iter().flat_map(|p| {
+            p.path.iter().map(PathBuf::as_path).chain(
+                p.group_view
+                    .iter()
+                    .flat_map(|v| v.members.iter().map(|m| m.path.as_path())),
+            )
+        })
+    }
+
     fn open(&mut self, path: &Path) -> Result<(), String> {
         if session::is_session(path) {
             let (state, datasets) = session::open(path)?;
@@ -362,9 +399,16 @@ impl Viewer {
                 p.log_x = tab.log_x;
                 p.radix = tab.radix;
                 p.derivation = tab.derivation;
+                p.group_view = tab.group_view;
+                p.group_lanes = p
+                    .group_view
+                    .as_ref()
+                    .map_or(tab.group_lanes, |v| v.lanes(&p.data));
                 plots.push(p);
             }
             self.pwl = None;
+            self.groups = state.groups;
+            self.group_browser = None;
             self.plots = plots;
             self.active = state.active;
             self.comparison = state.comparison;
@@ -382,6 +426,9 @@ impl Viewer {
     }
     fn add_derived(&mut self, base: usize, index: usize, op: Transform) -> Result<(), String> {
         let p = &self.plots[base];
+        if p.group_view.is_some() {
+            return Err("请选中源文件后生成派生波形".into());
+        }
         let result = tools::transform(&p.data, index, op.clone())?;
         let mut recipe = p.derivation.clone().unwrap_or_else(|| Derivation {
             plot: p.data.name.clone(),
@@ -406,14 +453,17 @@ impl Viewer {
             out.push_str("emptybrowser\n");
             return;
         }
-        let p = &self.plots[self.active];
+        let browse = self.browser_index();
+        let p = &self.plots[browse];
         // Several chart pages may now reference one browser dataset. Keep its
         // original position, and direct gestures on its row to the active page.
         let mut rows = std::collections::BTreeMap::new();
         for (i, plot) in self.plots.iter().enumerate() {
-            rows.entry(plot.source_id).or_insert(i);
+            if plot.group_view.is_none() || i == browse {
+                rows.entry(plot.source_id).or_insert(i);
+            }
         }
-        rows.insert(p.source_id, self.active);
+        rows.insert(p.source_id, browse);
         let labels = self.directories.file_labels(rows.values().map(|&i| {
             let p = &self.plots[i];
             (p.path.as_deref(), p.data.name.as_str())
@@ -423,11 +473,21 @@ impl Viewer {
             .plots
             .iter()
             .map(|plot| {
-                let name = &labels[&plot.source_id];
+                let Some(name) = labels.get(&plot.source_id) else {
+                    return text(&plot.data.name);
+                };
+                let name = match plot
+                    .path
+                    .as_deref()
+                    .and_then(|path| self.groups.number(path))
+                {
+                    Some(n) => format!("({n}) {name}"),
+                    None => name.clone(),
+                };
                 if self.show_file_titles {
                     text(&format!("{name} <{}>", plot.file_title()))
                 } else {
-                    text(name)
+                    text(&name)
                 }
             })
             .collect::<Vec<_>>()
@@ -462,7 +522,7 @@ impl Viewer {
             })
             .collect::<Vec<_>>()
             .join(" ");
-        writeln!(out, "setfiletitles {};setfiles [list {files}] {{{roots}}} {{{sources}}} {{{displayed_rows}}} {}", u8::from(self.show_file_titles), self.active).unwrap();
+        writeln!(out, "setfiletitles {};setfiles [list {files}] {{{roots}}} {{{sources}}} {{{displayed_rows}}} {} {browse}", u8::from(self.show_file_titles), self.active).unwrap();
     }
     fn lists(&mut self, out: &mut String) {
         self.file_rows(out);
@@ -499,7 +559,11 @@ impl Viewer {
             u8::from(p.overlay)
         )
         .unwrap();
-        p.browser_tree(out);
+        let browse = self.browser_index();
+        if browse != self.active {
+            self.group_browser_names(browse, out);
+        }
+        self.plots[browse].browser_tree(out);
         if let Some(rf) = &p.rf {
             let ids = rf
                 .resolve(&p.data)
@@ -591,11 +655,12 @@ impl Viewer {
             return;
         }
         let [a, b] = plot.range;
-        let pw = (w - LEFT - 12.).max(2.);
+        let left = plot.left_margin(w);
+        let pw = (w - left - 12.).max(2.);
         let top = 16.;
         let bottom = (h - 32.).max(top + 1.);
         let axis = Axis::new([a, b], plot.log_x);
-        let mapx = |x: f64| LEFT + axis.fraction(x) * pw;
+        let mapx = |x: f64| left + axis.fraction(x) * pw;
         writeln!(out, "beginframe {}", text(&plot.data.name)).unwrap();
         let tick_text = |fraction| format!("{:.3e} {}", axis.at(fraction), plot.data.unit);
         // End labels face into the chart. Allow space for a full end label and
@@ -608,7 +673,7 @@ impl Viewer {
         let divisions = (pw / (1.5 * label_width + 10.)).floor().clamp(1., 6.) as usize;
         for tick in 0..=divisions {
             let fraction = tick as f64 / divisions as f64;
-            let x = LEFT + pw * fraction;
+            let x = left + pw * fraction;
             writeln!(out, "stroke #233948 {{{x:.1} {top} {x:.1} {bottom}}}").unwrap();
             if tick == 0 && pw < 2. * label_width + 6. {
                 continue;
@@ -633,67 +698,74 @@ impl Viewer {
             writeln!(
                 out,
                 "label {:.0} {:.0} {} #a9bdce center",
-                LEFT + pw / 2.,
+                left + pw / 2.,
                 (top + bottom) / 2.,
                 text("双击信号，或从浏览器拖入波形")
             )
             .unwrap();
         }
-        let mut overall = (f64::INFINITY, f64::NEG_INFINITY);
-        for &i in shown {
+        // Compress only the visible panel IDs; hiding a whole signal leaves no empty lane.
+        let mut panels = std::collections::HashMap::new();
+        let layout: Vec<_> = shown
+            .iter()
+            .enumerate()
+            .map(|(row, &i)| {
+                let key = if plot.overlay {
+                    plot.group_lanes.get(i).map_or(0, |&(lane, _)| lane)
+                } else {
+                    row
+                };
+                let next = panels.len();
+                let (lane, count) = panels.entry(key).or_insert((next, 0usize));
+                let result = (*lane, *count);
+                *count += 1;
+                result
+            })
+            .collect();
+        let mut bounds = vec![(f64::INFINITY, f64::NEG_INFINITY); panels.len()];
+        for (&i, &(panel, _)) in shown.iter().zip(&layout) {
             let s = &plot.data.signals[i];
             if matches!(&s.y, Values::Logic(_)) {
                 continue;
             }
             let idx = plot.index[i].get_or_insert_with(|| TraceIndex::new(s));
             if let Some((lo, hi)) = idx.bounds(s) {
-                overall = (overall.0.min(lo), overall.1.max(hi));
+                let bounds = &mut bounds[panel];
+                *bounds = (bounds.0.min(lo), bounds.1.max(hi));
             }
         }
+        let lane = (bottom - top) / panels.len().max(1) as f64;
         for (row, &i) in shown.iter().enumerate() {
             let s = &plot.data.signals[i];
             let color = COLORS[row % COLORS.len()];
-            let lines = shown.len().max(1) as f64;
-            let lane = if plot.overlay {
-                bottom - top
-            } else {
-                (bottom - top) / lines
-            };
-            let y = if plot.overlay {
-                top
-            } else {
-                top + row as f64 * lane
-            };
+            let (panel, series) = layout[row];
+            let y = top + panel as f64 * lane;
             let ty = if plot.overlay {
-                top + row as f64 * 18.
+                y + series as f64 * 18.
             } else {
                 y + lane / 2.
             };
             writeln!(out, "label 5 {ty:.1} {} {color}", text(&s.name)).unwrap();
             if let Values::Logic(v) = &s.y {
-                draw_logic(out, s, v, a, b, pw, y, lane, color, axis, plot.radix);
+                draw_logic(out, s, v, a, b, pw, left, y, lane, color, axis, plot.radix);
                 continue;
             }
             let idx = plot.index[i].as_ref().unwrap();
-            let (mut lo, mut hi) = if plot.overlay {
-                overall
-            } else {
-                idx.bounds(s).unwrap_or((0., 1.))
-            };
+            let (mut lo, mut hi) = bounds[panel];
             if lo == hi {
                 lo -= 0.5;
                 hi += 0.5;
             }
             let mapy = |value: f64| y + lane * (0.9 - 0.8 * (value - lo) / (hi - lo));
-            if hi.is_finite() && lo.is_finite() && (lane > 40. || plot.overlay && row == 0) {
+            if hi.is_finite() && lo.is_finite() && series == 0 && (lane > 40. || plot.overlay) {
                 writeln!(
                     out,
                     "label {:.1} {:.1} {} {} e;label {:.1} {:.1} {} {} e",
-                    LEFT - 4.,
+                    left - 4.,
                     y + lane * 0.1,
                     text(&format!("{hi:.3e}")),
                     color,
-                    LEFT - 4.,
+                    left - 4.,
                     y + lane * 0.9,
                     text(&format!("{lo:.3e}")),
                     color
@@ -765,9 +837,10 @@ impl Viewer {
         let [a, b] = plot.range;
         let top = 16.;
         let bottom = (self.height - 32.).max(top + 1.);
-        let pw = (self.width - LEFT - 12.).max(2.);
+        let left = plot.left_margin(self.width);
+        let pw = (self.width - left - 12.).max(2.);
         let axis = Axis::new([a, b], plot.log_x);
-        let mapx = |x: f64| LEFT + axis.fraction(x) * pw;
+        let mapx = |x: f64| left + axis.fraction(x) * pw;
         writeln!(out, "$::target delete cursor").unwrap();
         let mut info = Vec::new();
         for (i, marker) in plot.cursors.iter().enumerate() {
@@ -823,6 +896,13 @@ impl Viewer {
         }
         match arg(0)? {
             "ready" => self.lists(out),
+            "group_select" => {
+                self.select_group_files(args, out)?;
+                return Ok(());
+            }
+            "group_change" => {
+                self.change_group(args, out)?;
+            }
             "file_action" => {
                 if !self.file_action(args, out)? {
                     return Ok(());
@@ -844,6 +924,10 @@ impl Viewer {
             }
             "browse_scope" | "plot_scope" | "plot_signals" => {
                 let file: usize = arg(1)?.parse().map_err(|_| "invalid file")?;
+                if self.group_gesture(file, args, out)? {
+                    *redraw = Redraw::Plot;
+                    return Ok(());
+                }
                 let plot = self.plots.get_mut(file).ok_or("invalid file")?;
                 let changed_file = self.active != file;
                 if args[0] == "plot_signals" {
@@ -1071,10 +1155,7 @@ impl Viewer {
             }
             "workspace" => {
                 let path = Path::new(arg(1)?);
-                session::check_destination(
-                    path,
-                    self.plots.iter().filter_map(|p| p.path.as_deref()),
-                )?;
+                session::check_destination(path, self.source_paths())?;
                 let runs = self
                     .plots
                     .iter()
@@ -1086,6 +1167,8 @@ impl Viewer {
                                 right: p.range[1],
                                 cursors: p.cursors,
                                 selected: p.shown.clone(),
+                                overlay: p.overlay,
+                                group_lanes: p.group_lanes.clone(),
                                 rf: p.rf.clone(),
                                 log: p.log_x,
                                 radix: Some(p.radix.label().into()),
@@ -1097,12 +1180,10 @@ impl Viewer {
             }
             "save" => {
                 let path = Path::new(arg(1)?);
-                session::check_destination(
-                    path,
-                    self.plots.iter().filter_map(|p| p.path.as_deref()),
-                )?;
+                session::check_destination(path, self.source_paths())?;
                 Session {
                     version: 1,
+                    groups: self.groups.clone(),
                     comparison: self.comparison,
                     active: self.active,
                     tabs: self.plots.iter().map(Plot::tab).collect(),
@@ -1112,10 +1193,7 @@ impl Viewer {
             }
             "mat" | "svg" | "csv" | "raw" | "pwl" | "vcd" => {
                 let path = Path::new(arg(1)?);
-                session::check_destination(
-                    path,
-                    self.plots.iter().filter_map(|p| p.path.as_deref()),
-                )?;
+                session::check_destination(path, self.source_paths())?;
                 let p = &self.plots[self.active];
                 if matches!(arg(0)?, "raw" | "vcd" | "pwl") {
                     let single = if arg(0)? == "pwl" {
@@ -1133,8 +1211,16 @@ impl Viewer {
                     if let Some(rf) = &p.rf {
                         return crate::export::svg_rf(path, &p.data, rf, p.range, p.cursors);
                     }
-                    return crate::export::svg_view(
-                        path, &p.data, &p.shown, p.range, p.cursors, p.overlay, p.log_x, p.radix,
+                    return crate::export::svg_view_lanes(
+                        path,
+                        &p.data,
+                        &p.shown,
+                        p.range,
+                        p.cursors,
+                        p.overlay,
+                        p.log_x,
+                        p.radix,
+                        &p.group_lanes,
                     );
                 }
                 return session::export_csv(path, &p.data, &p.shown);
@@ -1143,8 +1229,9 @@ impl Viewer {
                 let p = &mut self.plots[self.active];
                 let [a, b] = p.range;
                 let axis = Axis::new([a, b], p.log_x);
-                let width = (self.width - LEFT - 12.).max(2.);
-                let loc = |pixel: f64| axis.at((pixel - LEFT) / width);
+                let left = p.left_margin(self.width);
+                let width = (self.width - left - 12.).max(2.);
+                let loc = |pixel: f64| axis.at((pixel - left) / width);
                 match op {
                     "pickrf" => {
                         let rf = p.rf.as_ref().ok_or("当前视图不是 RF 图")?;
@@ -1292,7 +1379,7 @@ impl Viewer {
                     "clear" => p.cursors = [None, None],
                     "overlay" => p.overlay = arg(1)? == "1",
                     "zoom" => {
-                        let center = (num(1)? - LEFT) / width;
+                        let center = (num(1)? - left) / width;
                         let k = num(2)?;
                         p.change_range([
                             axis.at(center * (1. - k)),
@@ -1399,6 +1486,8 @@ pub fn run(paths: Vec<PathBuf>) -> Result<(), String> {
     let mut viewer = Viewer {
         plots: vec![],
         show_file_titles: false,
+        groups: Default::default(),
+        group_browser: None,
         directories: Default::default(),
         startup_demo: None,
         active: 0,

@@ -4,6 +4,7 @@ mod browser;
 mod compare;
 mod demo;
 mod export;
+mod grouping;
 #[cfg(feature = "desktop")]
 mod gui;
 mod io;

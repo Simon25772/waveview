@@ -147,6 +147,7 @@ pub fn reload(tabs: &[Tab]) -> Result<Vec<Arc<Dataset>>, String> {
         tab.rf = None;
     }
     Session {
+        groups: Default::default(),
         version: 1,
         comparison: None,
         active: 0,
@@ -547,7 +548,7 @@ mod tests {
             .map(|name| Signal {
                 name: name.to_string(),
                 x: vec![0.].into(),
-                y: Values::Analog(vec![1.]),
+                y: Values::analog(vec![1.]),
             })
             .collect();
         let tree = Hierarchy::new(&signals);

@@ -2,6 +2,7 @@ mod browser;
 mod chart;
 mod dialogs;
 mod file_menu;
+mod grouping;
 mod model;
 mod pwl;
 mod rf;
@@ -28,6 +29,7 @@ use std::{
 type ReloadRequest = (Weak<Run>, Tab);
 
 enum Job {
+    GroupPlot(grouping::PlotRequest),
     Transform(Weak<Run>, usize, Transform),
     File(PathBuf, bool),
     Session(PathBuf),
@@ -40,8 +42,15 @@ enum Job {
     Measure(Weak<Run>, usize, [f64; 2], Option<f64>),
 }
 enum Event {
+    GroupPlot(u64, Result<Page, String>),
     Added(Vec<Page>, String),
-    Restored(usize, Vec<Page>, Option<Comparison>, String),
+    Restored(
+        usize,
+        Vec<Page>,
+        Option<Comparison>,
+        crate::grouping::FileGroups,
+        String,
+    ),
     Refreshed(Vec<(Weak<Run>, Arc<Run>)>),
     ConfirmReload(Vec<ReloadRequest>, Vec<PathBuf>),
     Derived(Weak<Run>, Page),
@@ -59,6 +68,7 @@ struct Measurement {
 
 fn process(job: Job) -> Result<Event, String> {
     match job {
+        Job::GroupPlot(request) => request.build(),
         Job::File(path, preview) => {
             let t = Instant::now();
             let pages = load_file(&path)?
@@ -78,11 +88,12 @@ fn process(job: Job) -> Result<Event, String> {
             ))
         }
         Job::Session(path) => {
-            let (active, pages, comparison) = load_session(&path)?;
+            let (active, pages, comparison, groups) = load_session(&path)?;
             Ok(Event::Restored(
                 active,
                 pages,
                 comparison,
+                groups,
                 if path
                     .extension()
                     .is_some_and(|s| s.eq_ignore_ascii_case("sx"))
@@ -204,7 +215,7 @@ fn process(job: Job) -> Result<Event, String> {
             if let Some(rf) = &page.rf {
                 crate::export::svg_rf(&path, &page.run.data, rf, page.range, page.cursors)?;
             } else {
-                crate::export::svg_view(
+                crate::export::svg_view_lanes(
                     &path,
                     &page.run.data,
                     &page.shown,
@@ -213,6 +224,7 @@ fn process(job: Job) -> Result<Event, String> {
                     page.overlay,
                     page.log_x,
                     page.radix,
+                    &page.group_lanes,
                 )?;
             }
             Ok(Event::Message(format!("已导出 {}", path.display())))
@@ -285,6 +297,7 @@ struct App {
     scope: Option<usize>,
     browser_tree: browser::BrowserTree,
     file_menu: file_menu::FileMenu,
+    grouping: grouping::Grouping,
     filtered: Vec<usize>,
     refresh_filter: bool,
     status: String,
@@ -334,6 +347,7 @@ impl App {
             scope: None,
             browser_tree: Default::default(),
             file_menu: Default::default(),
+            grouping: Default::default(),
             filtered: vec![],
             refresh_filter: true,
             status: String::new(),
@@ -411,6 +425,7 @@ impl App {
                 active: self.active,
                 comparison: self.comparison,
                 tabs: self.pages.iter().map(Page::describe).collect(),
+                groups: self.grouping.groups.clone(),
             };
             self.send(Job::Save(path, s));
         }
@@ -431,6 +446,8 @@ impl App {
                     (
                         p.run.clone(),
                         crate::io::LegacyView {
+                            overlay: p.overlay,
+                            group_lanes: p.group_lanes.clone(),
                             left: p.range[0],
                             right: p.range[1],
                             cursors: p.cursors,
@@ -561,6 +578,7 @@ impl App {
         while let Ok(result) = self.rx.try_recv() {
             self.pending = self.pending.saturating_sub(1);
             match result {
+                Ok(Event::GroupPlot(token, page)) => self.finish_group_plot(token, page),
                 Ok(Event::Added(mut d, message)) => {
                     if !d.is_empty() {
                         let idx = self.pages.len();
@@ -569,19 +587,25 @@ impl App {
                     }
                     self.status = message;
                 }
-                Ok(Event::Derived(source, page)) => {
-                    if self.has_run(&source) {
+                Ok(Event::Derived(source, mut page)) => {
+                    if let Some(base) = self
+                        .pages
+                        .iter()
+                        .find(|p| Arc::as_ptr(&p.run) == source.as_ptr())
+                    {
+                        page.group_view = base.group_view.clone();
                         self.pages.push(page);
                         self.select_page(self.pages.len() - 1);
                         self.status.clear();
                     }
                 }
                 Ok(Event::Discarded) => {}
-                Ok(Event::Restored(active, pages, comparison, notice)) => {
+                Ok(Event::Restored(active, pages, comparison, groups, notice)) => {
                     self.measure = None;
                     self.pwl = None;
                     self.comparison = None;
                     self.file_menu = Default::default();
+                    self.grouping.restore(groups);
                     self.pages = pages;
                     self.select_page(active);
                     self.comparison = comparison;
@@ -950,8 +974,23 @@ impl App {
             .show(ctx, |ui| {
                 self.choose_sibling_view(ui);
                 self.show_charts(ui);
+                if let Some((run, ids)) = self
+                    .chart
+                    .group_drop
+                    .take()
+                    .or_else(|| self.peer_chart.group_drop.take())
+                {
+                    if let Some(index) = self
+                        .pages
+                        .iter()
+                        .position(|p| Arc::as_ptr(&p.run) as usize == run)
+                    {
+                        self.plot_group_signals(index, &ids);
+                    }
+                }
             });
         self.file_dialogs(ctx);
+        self.group_dialog(ctx);
         self.dialogs(ctx);
         self.stateye_window(ctx);
         self.rf_dialog(ctx);

@@ -24,7 +24,7 @@ fn pwl(out: &mut impl Write, signal: &Signal, unit: &str) -> io::Result<()> {
         return Err(invalid("PWL 需要非负时间轴"));
     }
     writeln!(out, "* Waveform Studio voltage stimulus\nVstim out 0 PWL(")?;
-    for (&x, &y) in signal.x.iter().zip(y) {
+    for (&x, &y) in signal.x.iter().zip(y.iter()) {
         if !y.is_finite() {
             return Err(invalid("PWL 幅值必须为有限值"));
         }
@@ -177,7 +177,7 @@ mod tests {
             signals: vec![Signal {
                 name: "v(a)".into(),
                 x: vec![0., 1., 3.].into(),
-                y: Values::Analog(vec![0., 1., 0.]),
+                y: Values::analog(vec![0., 1., 0.]),
             }],
         };
         let dir = tempfile::tempdir().unwrap();
@@ -187,7 +187,7 @@ mod tests {
             let ds = crate::io::load(&p).unwrap();
             let s = &ds[0].signals[0];
             let Values::Analog(y) = &s.y else { panic!() };
-            assert_eq!(y, &[0., 1., 0.]);
+            assert_eq!(y.as_slice(), &[0., 1., 0.]);
             assert!((s.x[2] * analysis::scale(&ds[0].unit) - 3e-9).abs() < 1e-22);
         }
     }

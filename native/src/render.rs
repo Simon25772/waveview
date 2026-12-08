@@ -231,7 +231,7 @@ mod tests {
                 .map(|i| (i / 2) as f64)
                 .collect::<Vec<_>>()
                 .into(),
-            y: Values::Analog(y),
+            y: Values::analog(y),
         };
         let index = TraceIndex::new(&s);
         assert_eq!(index.bounds(&s), Some((-43., 99.)));

@@ -81,6 +81,8 @@ impl Run {
 
 #[derive(Clone)]
 pub struct Page {
+    pub group_view: Option<crate::grouping::GroupView>,
+    pub group_lanes: Vec<(usize, usize)>,
     pub run: Arc<Run>,
     pub shown: Vec<usize>,
     pub highlight: Option<usize>,
@@ -101,6 +103,8 @@ impl Page {
         let shown: Vec<_> = (0..run.data.signals.len().min(4)).collect();
         let highlight = shown.first().copied();
         Self {
+            group_view: None,
+            group_lanes: vec![],
             run,
             shown,
             highlight,
@@ -117,6 +121,12 @@ impl Page {
     }
     pub fn describe(&self) -> Tab {
         Tab {
+            group_view: self.group_view.clone(),
+            group_lanes: if self.group_view.is_some() {
+                vec![]
+            } else {
+                self.group_lanes.clone()
+            },
             source: self.run.source.clone(),
             plot: self.run.data.name.clone(),
             shown: self
@@ -135,6 +145,16 @@ impl Page {
     }
     pub fn restore(run: Arc<Run>, t: &Tab) -> Self {
         let mut p = Self::new(run);
+        if t.group_view.is_none() {
+            p.group_lanes = t.group_lanes.clone();
+        }
+        if let Some(view) = &t.group_view {
+            if p.run.derivation.is_some() {
+                p.group_view = Some(view.clone());
+            } else {
+                p.set_group_view(view.clone());
+            }
+        }
         p.shown.clear();
         let names: HashMap<_, _> = p
             .run
@@ -284,7 +304,17 @@ pub fn load_file(p: &Path) -> Result<Vec<Arc<Run>>, String> {
         .collect())
 }
 
-pub fn load_session(p: &Path) -> Result<(usize, Vec<Page>, Option<session::Comparison>), String> {
+pub fn load_session(
+    p: &Path,
+) -> Result<
+    (
+        usize,
+        Vec<Page>,
+        Option<session::Comparison>,
+        crate::grouping::FileGroups,
+    ),
+    String,
+> {
     let started = std::time::SystemTime::now();
     let (state, data) = session::open(p)?;
     let mut indexed = HashMap::new();
@@ -304,7 +334,7 @@ pub fn load_session(p: &Path) -> Result<(usize, Vec<Page>, Option<session::Compa
             .clone();
         pages.push(Page::restore(run, tab));
     }
-    Ok((state.active, pages, state.comparison))
+    Ok((state.active, pages, state.comparison, state.groups))
 }
 
 pub fn sample(s: &Signal, x: f64, radix: Radix) -> String {

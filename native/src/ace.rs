@@ -145,7 +145,7 @@ pub fn calculate(data: &io::Dataset, expression: &str) -> Result<io::Dataset, St
     let scalar = |name: String, v| Signal {
         name,
         x: vec![0.0].into(),
-        y: Values::Analog(vec![v]),
+        y: Values::analog(vec![v]),
     };
     let mut output_unit = data.unit.clone();
     let mut trace = |label: String, w: formula::Trace| {
@@ -169,7 +169,7 @@ pub fn calculate(data: &io::Dataset, expression: &str) -> Result<io::Dataset, St
         Signal {
             name: label,
             x: x.into(),
-            y: Values::Analog(w.y.into_owned()),
+            y: Values::analog(w.y.into_owned()),
         }
     };
     let signals = match value {
@@ -185,7 +185,7 @@ pub fn calculate(data: &io::Dataset, expression: &str) -> Result<io::Dataset, St
                     .map(|(i, path)| Signal {
                         name: format!("{name} · {}", i + 1),
                         x: path.iter().map(|p| p[0]).collect::<Vec<_>>().into(),
-                        y: Values::Analog(path.iter().map(|p| p[1]).collect()),
+                        y: Values::analog(path.iter().map(|p| p[1]).collect()),
                     })
                     .collect(),
             })
@@ -940,16 +940,7 @@ impl State {
         self.single_operand(name, input_only)
     }
     fn sweep_params(f: &File) -> Vec<(String, f64)> {
-        let Some((_, text)) = f.title.rsplit_once(" · ") else {
-            return vec![];
-        };
-        text.split(',')
-            .map(|field| {
-                let (k, v) = field.trim().split_once('=')?;
-                Some((k.to_owned(), v.parse().ok()?))
-            })
-            .collect::<Option<_>>()
-            .unwrap_or_default()
+        io::sweep_parameters(&f.title)
     }
     fn sweep_members(&self, f: &str) -> Vec<&String> {
         let file = &self.files[f];

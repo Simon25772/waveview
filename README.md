@@ -4,7 +4,7 @@ Waveform Studio 是模拟与数字仿真波形查看器，可以浏览信号层�
 
 ## Rust 桌面版
 
-`native/` 包含 0.6.0-alpha.3 的 Rust 实现。桌面版使用 egui，Linux 的 SSH 会话使用 Tk 8.6 或更新版本通过 X11 显示。文件解析、视图索引、分析、导出和 ACE 回调均在 Rust 进程中执行。打开和运行波形无需 Python。带许可证的文件格式使用本机相应的厂商转换器。
+`native/` 包含 0.6.0-alpha.4 的 Rust 实现。桌面版使用 egui，Linux 的 SSH 会话使用 Tk 8.6 或更新版本通过 X11 显示。文件解析、视图索引、分析、导出和 ACE 回调均在 Rust 进程中执行。打开和运行波形无需 Python。带许可证的文件格式使用本机相应的厂商转换器。
 
 在仓库根目录构建并打开波形：
 
@@ -14,6 +14,15 @@ native/target/release/waveview-rust tests/reference/ramp.raw
 ```
 
 在 FourStar 已安装的账号中，使用 `ssh -Y FourStar` 登录后，运行 `~/.local/bin/waveview-rust /path/to/result.raw`。省略路径可打开交互示例。从「文件」菜单打开普通波形后，在左上文件树选择层级，在下方列表双击信号或将多选信号拖入右侧绘图区。命令行直接传文件会快速预览前四路，打开已保存的会话会恢复原有曲线。在「工具」中可打开波形计算器、测量区间、查看采样和生成 FFT 或眼图。保存为 `.wvs` 会嵌入采样，可带到另一台机器。保存为 `.wvr` 会记录源文件、派生计算和联动视图，适合反复打开同一个工程。
+
+### 比较不同文件里的同名信号
+
+1. 打开不同工况的波形文件，例如 `typical.raw`、`slow.raw`、`fast.raw`。
+2. 在左上文件树右键一个文件，选择 **File Grouping**。在弹窗中多选要比较的文件，或点 **All**，再点 **Group → Close**。树里同一组的文件会带相同编号，例如 `(1)`。
+3. 展开组内任意文件并选择层级，双击 `v(out)`。所有含有这个完整信号名的成员会在同一面板按各自采样时间叠加，图例标出来源。再双击 `v(in)` 会增加独立面板；缺少该信号的文件会被跳过。
+4. 要把新工况加入已有组，在 **File Grouping** 中选择一个旧成员和新文件，再点 **Group**。要单独移出某个工况，选中它后点 **Ungrp**。勾选 **Update plots when adding/removing files to/from a group** 可同步更新已经画出的比较图，这项默认关闭。
+
+`.wvr` 保存分组、源文件引用和比较图，源文件更新后可重新读取。`.wvs` 嵌入当前曲线和分行布局，可复制到其他机器查看。
 
 ### 与 b04 对照过的操作
 
@@ -54,7 +63,7 @@ cargo test --release --locked --manifest-path native/Cargo.toml -- --ignored
 
 ## 下载 Rust 预发布版
 
-从 [Rust 0.6.0-alpha.3 发行页](https://github.com/Simon25772/waveview/releases/tag/v0.6.0-alpha.3) 选择平台。macOS 有 Apple 芯片和 Intel 两个包，解压后打开 `Waveform Studio Rust.app`。Windows x64 解压后运行 `waveview-rust.exe`。Linux x86-64 解压后进入目录执行 `./waveview-rust`。macOS 包使用 ad-hoc 签名。
+从 [Rust 0.6.0-alpha.4 发行页](https://github.com/Simon25772/waveview/releases/tag/v0.6.0-alpha.4) 选择平台。macOS 有 Apple 芯片和 Intel 两个包，解压后打开 `Waveform Studio Rust.app`。Windows x64 解压后运行 `waveview-rust.exe`。Linux x86-64 解压后进入目录执行 `./waveview-rust`。macOS 包使用 ad-hoc 签名。
 
 ## 下载和运行 v0.5.0
 

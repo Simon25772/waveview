@@ -1,6 +1,7 @@
 mod display;
 mod rf;
 use crate::{
+    grouping::{FileGroups, GroupMember, GroupView},
     io::{self, Dataset, Values},
     tools::{self, Transform},
 };
@@ -41,6 +42,10 @@ pub struct Tab {
     pub radix: Radix,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub derivation: Option<Derivation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_view: Option<GroupView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub group_lanes: Vec<(usize, usize)>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -56,6 +61,8 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comparison: Option<Comparison>,
     pub tabs: Vec<Tab>,
+    #[serde(default, skip_serializing_if = "FileGroups::is_empty")]
+    pub groups: FileGroups,
 }
 
 pub fn is_session(path: &Path) -> bool {
@@ -94,7 +101,7 @@ pub fn open(path: &Path) -> Result<(Session, Vec<Arc<Dataset>>), String> {
                 shown,
                 range: [view.left, view.right],
                 cursors: view.cursors,
-                overlay: false,
+                overlay: view.overlay,
                 rf: view.rf,
                 log_x: view.log && view.left > 0.,
                 radix: view
@@ -102,6 +109,8 @@ pub fn open(path: &Path) -> Result<(Session, Vec<Arc<Dataset>>), String> {
                     .as_deref()
                     .map(Radix::from_label)
                     .unwrap_or_default(),
+                group_view: None,
+                group_lanes: view.group_lanes,
                 derivation: None,
             });
             data.push(Arc::new(d));
@@ -110,6 +119,7 @@ pub fn open(path: &Path) -> Result<(Session, Vec<Arc<Dataset>>), String> {
             Session {
                 version: 1,
                 active: legacy.active,
+                groups: FileGroups::default(),
                 comparison: None,
                 tabs,
             },
@@ -196,7 +206,7 @@ pub fn export_csv(path: &Path, data: &Dataset, shown: &[usize]) -> Result<(), St
             }
             match &s.y {
                 Values::Analog(v) => {
-                    for (x, y) in s.x.iter().zip(v) {
+                    for (x, y) in s.x.iter().zip(v.iter()) {
                         writeln!(w, "{order},{name},{kind},{x},{unit},{y},{lo},{hi}")?;
                     }
                 }
@@ -209,6 +219,24 @@ pub fn export_csv(path: &Path, data: &Dataset, shown: &[usize]) -> Result<(), St
         }
         Ok(())
     })
+}
+
+fn load_source<'a>(
+    cache: &'a mut HashMap<Option<PathBuf>, Vec<Arc<Dataset>>>,
+    path: Option<&Path>,
+) -> Result<&'a [Arc<Dataset>], String> {
+    use std::collections::hash_map::Entry;
+    let entry = match cache.entry(path.map(Path::to_owned)) {
+        Entry::Occupied(e) => e.into_mut(),
+        Entry::Vacant(e) => {
+            let datasets = match path {
+                Some(p) => io::load(p).map_err(|err| format!("{} · {err}", p.display()))?,
+                None => vec![crate::demo::dataset()],
+            };
+            e.insert(named_datasets(datasets).into_iter().map(Arc::new).collect())
+        }
+    };
+    Ok(entry)
 }
 
 impl Session {
@@ -240,13 +268,29 @@ impl Session {
             {
                 return Err("无效的会话坐标".into());
             }
-            if let Some(src) = &mut t.source {
-                if src.is_relative() {
-                    *src = path.parent().unwrap().join(&*src)
-                }
+        }
+        for source in state.source_paths_mut() {
+            if source.is_relative() {
+                *source = path.parent().unwrap().join(&*source);
+            }
+            if let Ok(canonical) = source.canonicalize() {
+                *source = canonical;
             }
         }
+        state.groups.validate()?;
         Ok(state)
+    }
+
+    fn source_paths_mut(&mut self) -> impl Iterator<Item = &mut PathBuf> {
+        self.groups
+            .paths_mut()
+            .chain(self.tabs.iter_mut().flat_map(|tab| {
+                tab.source.iter_mut().chain(
+                    tab.group_view
+                        .iter_mut()
+                        .flat_map(|view| view.members.iter_mut().map(|m| &mut m.path)),
+                )
+            }))
     }
 
     /// Resolve each root file once, replay derived operations, and translate SX ranges to display units.
@@ -254,58 +298,80 @@ impl Session {
         let mut sources = HashMap::new();
         let mut datasets = Vec::new();
         for tab in &mut self.tabs {
-            if !sources.contains_key(&tab.source) {
-                let data = match &tab.source {
-                    Some(p) => io::load(p).map_err(|e| format!("{} · {e}", p.display()))?,
-                    None => vec![crate::demo::dataset()],
-                };
-                sources.insert(
-                    tab.source.clone(),
-                    named_datasets(data)
-                        .into_iter()
-                        .map(Arc::new)
-                        .collect::<Vec<_>>(),
-                );
-            }
-            let source = &sources[&tab.source];
-            let base_name = tab
-                .derivation
-                .as_ref()
-                .map_or(tab.plot.as_str(), |d| &d.plot);
-            // An SX reference identifies source signals by name rather than dataset title.
-            let base = if base_name.is_empty() {
-                let candidates: Vec<_> = source
-                    .iter()
-                    .filter(|d| {
-                        tab.shown
+            let mut data = if let Some(view) = &mut tab.group_view {
+                let mut members = Vec::with_capacity(view.members.len());
+                for i in 0..view.members.len() {
+                    let member = &view.members[i];
+                    let plots = load_source(&mut sources, Some(&member.path))?;
+                    let dataset = if member.plot.is_empty() {
+                        let names: Vec<_> = view
+                            .signals
                             .iter()
-                            .all(|n| d.signals.iter().any(|s| &s.name == n))
-                    })
-                    .collect();
-                if candidates.len() > 1 {
-                    return Err(format!(
-                        "SX 面板在多个扫描段匹配 {:?}，无法选定数据集",
-                        tab.shown
-                    ));
-                }
-                candidates.first().copied()
-            } else {
-                if let Some(exact) = source.iter().find(|d| d.name == base_name) {
-                    Some(exact)
-                } else {
-                    // Earlier releases did not add saved port impedances to custom WVS plot titles.
-                    let mut candidates = source.iter().filter(|d| {
-                        crate::analysis::rf::unqualified_title(&d.name).as_deref() == Some(base_name)
-                    });
-                    let found = candidates.next();
-                    if candidates.next().is_some() {
-                        return Err(format!("旧会话的射频数据集名称不唯一：{base_name}"));
+                            .filter(|name| tab.shown.contains(&view.trace_name(i, name)))
+                            .collect();
+                        let mut matching = plots.iter().filter(|data| {
+                            names
+                                .iter()
+                                .all(|n| data.signals.iter().any(|s| &s.name == *n))
+                        });
+                        let first = matching.next();
+                        if matching.next().is_some() {
+                            return Err(format!(
+                                "{} 中有多个扫描段包含指定信号",
+                                member.path.display()
+                            ));
+                        }
+                        first
+                    } else {
+                        plots.iter().find(|d| d.name == member.plot)
                     }
-                    found
+                    .ok_or_else(|| {
+                        format!("{} 缺少分组数据集 {}", member.path.display(), member.plot)
+                    })?;
+                    view.members[i].plot = dataset.name.clone();
+                    members.push(dataset.clone());
                 }
-            };
-            let mut data = base
-                .ok_or_else(|| {
+                Arc::new(view.build(&members)?)
+            } else {
+                let source = load_source(&mut sources, tab.source.as_deref())?;
+                let base_name = tab
+                    .derivation
+                    .as_ref()
+                    .map_or(tab.plot.as_str(), |d| &d.plot);
+                // An SX reference identifies source signals by name rather than dataset title.
+                let base = if base_name.is_empty() {
+                    let candidates: Vec<_> = source
+                        .iter()
+                        .filter(|d| {
+                            tab.shown
+                                .iter()
+                                .all(|n| d.signals.iter().any(|s| &s.name == n))
+                        })
+                        .collect();
+                    if candidates.len() > 1 {
+                        return Err(format!(
+                            "SX 面板在多个扫描段匹配 {:?}，无法选定数据集",
+                            tab.shown
+                        ));
+                    }
+                    candidates.first().copied()
+                } else {
+                    if let Some(exact) = source.iter().find(|d| d.name == base_name) {
+                        Some(exact)
+                    } else {
+                        // Earlier releases did not add saved port impedances to custom WVS plot titles.
+                        let mut candidates = source.iter().filter(|d| {
+                            crate::analysis::rf::unqualified_title(&d.name).as_deref()
+                                == Some(base_name)
+                        });
+                        let found = candidates.next();
+                        if candidates.next().is_some() {
+                            return Err(format!("旧会话的射频数据集名称不唯一：{base_name}"));
+                        }
+                        found
+                    }
+                };
+                base.ok_or_else(|| {
                     if base_name.is_empty() {
                         format!(
                             "SX 无法定位 {} 的轨道 {}",
@@ -319,7 +385,8 @@ impl Session {
                         format!("会话引用的数据集或信号不存在：{base_name}")
                     }
                 })?
-                .clone();
+                .clone()
+            };
             if let Some(derived) = &tab.derivation {
                 for step in &derived.steps {
                     let index = data
@@ -360,7 +427,43 @@ impl Session {
             if let Some(rf) = &tab.rf {
                 rf.resolve(&data)?;
             }
+            crate::grouping::normalize_saved_lanes(&mut tab.group_lanes, data.signals.len())?;
             datasets.push(data);
+        }
+        let visible: std::collections::HashSet<_> = self
+            .tabs
+            .iter()
+            .filter(|t| t.group_view.is_none() && t.derivation.is_none())
+            .filter_map(|t| t.source.clone())
+            .collect();
+        for path in self.groups.paths().filter(|p| !visible.contains(*p)) {
+            for data in load_source(&mut sources, Some(path))? {
+                let lo = data
+                    .signals
+                    .iter()
+                    .filter_map(|sig| sig.x.first().copied())
+                    .fold(f64::INFINITY, f64::min);
+                let hi = data
+                    .signals
+                    .iter()
+                    .filter_map(|sig| sig.x.last().copied())
+                    .fold(f64::NEG_INFINITY, f64::max);
+                self.tabs.push(Tab {
+                    source: Some(path.to_owned()),
+                    plot: data.name.clone(),
+                    shown: vec![],
+                    range: if lo < hi { [lo, hi] } else { [0., 1.] },
+                    cursors: [None, None],
+                    overlay: false,
+                    rf: None,
+                    log_x: false,
+                    radix: Radix::Binary,
+                    derivation: None,
+                    group_view: None,
+                    group_lanes: vec![],
+                });
+                datasets.push(data.clone());
+            }
         }
         Ok(datasets)
     }
@@ -372,18 +475,13 @@ impl Session {
             .ok_or("请选择目标目录")?
             .canonicalize()
             .map_err(|e| e.to_string())?;
-        check_destination(
-            path,
-            self.tabs.iter().filter_map(|tab| tab.source.as_deref()),
-        )?;
         let mut state = self.clone();
-        for tab in &mut state.tabs {
-            if let Some(src) = &mut tab.source {
-                let src_abs = src
-                    .canonicalize()
-                    .map_err(|e| format!("{} · {e}", src.display()))?;
-                *src = relative_to(&src_abs, &parent).unwrap_or(src_abs);
-            }
+        check_destination(path, state.source_paths_mut().map(|src| src.as_path()))?;
+        for src in state.source_paths_mut() {
+            let absolute = src
+                .canonicalize()
+                .map_err(|e| format!("{} · {e}", src.display()))?;
+            *src = relative_to(&absolute, &parent).unwrap_or(absolute);
         }
         atomic_write(path, |out| {
             serde_json::to_writer_pretty(out, &state).map_err(std::io::Error::other)
@@ -493,6 +591,7 @@ fn sx(path: &Path) -> Result<Session, String> {
     use std::io::BufRead;
     let reader = std::io::BufReader::new(fs::File::open(path).map_err(|e| e.to_string())?);
     let mut sources: HashMap<String, PathBuf> = HashMap::new();
+    let mut file_groups = FileGroups::default();
     let mut tabs = vec![];
     let mut panel: Option<(String, HashMap<String, String>, Vec<(String, Vec<String>)>)> = None;
     for (i, line) in reader.lines().enumerate() {
@@ -510,7 +609,12 @@ fn sx(path: &Path) -> Result<Session, String> {
             .collect();
         match cmd.as_str() {
             "wdf" if args.len() >= 3 => {
-                sources.insert(args[1].clone(), path.parent().unwrap().join(&args[2]));
+                let source = path.parent().unwrap().join(&args[2]);
+                let source = source.canonicalize().unwrap_or(source);
+                if let Some(id) = attrs.get("gidx").and_then(|s| s.parse::<usize>().ok()) {
+                    file_groups.import_member(id, &source);
+                }
+                sources.insert(args[1].clone(), source);
             }
             "panel_begin" => {
                 if panel.is_some() {
@@ -551,6 +655,50 @@ fn sx(path: &Path) -> Result<Session, String> {
                     .map(|(a, b)| [a, b])
                     .unwrap_or([0., 0.]);
                 let cursors = [val("xcur"), val("mcur")];
+                let group_of = |id: &str| sources.get(id).and_then(|p| file_groups.number(p));
+                let number = groups.first().and_then(|(key, _)| group_of(key));
+                if groups.len() > 1
+                    && matches!(kind.as_str(), "linear" | "logic")
+                    && !attrs.contains_key("complex")
+                    && number.is_some()
+                    && groups.iter().all(|(id, _)| group_of(id) == number)
+                {
+                    let mut view = GroupView {
+                        members: vec![],
+                        signals: vec![],
+                    };
+                    let mut shown = vec![];
+                    for (i, (id, names)) in groups.iter().enumerate() {
+                        let p = &sources[id];
+                        let base = p.file_name().unwrap_or(p.as_os_str()).to_string_lossy();
+                        view.members.push(GroupMember {
+                            path: p.clone(),
+                            plot: String::new(),
+                            label: format!("F{id}:{base}"),
+                        });
+                        for name in names {
+                            shown.push(view.trace_name(i, name));
+                            if !view.signals.contains(name) {
+                                view.signals.push(name.clone());
+                            }
+                        }
+                    }
+                    tabs.push(Tab {
+                        source: None,
+                        plot: String::new(),
+                        shown,
+                        range,
+                        cursors,
+                        overlay: true,
+                        rf: None,
+                        log_x: attrs.get("logx").is_some_and(|v| v == "true" || v == "1"),
+                        radix: Radix::Binary,
+                        derivation: None,
+                        group_view: Some(view),
+                        group_lanes: vec![],
+                    });
+                    continue;
+                }
                 if groups.len() > 1 {
                     return Err("SX 同一面板包含多个源文件，无法准确恢复跨源叠加".into());
                 }
@@ -624,6 +772,8 @@ fn sx(path: &Path) -> Result<Session, String> {
                         shown,
                         range,
                         cursors,
+                        group_view: None,
+                        group_lanes: vec![],
                         derivation: None,
                     });
                 }
@@ -634,10 +784,12 @@ fn sx(path: &Path) -> Result<Session, String> {
     if panel.is_some() {
         return Err("SX 面板未结束".into());
     }
-    if tabs.is_empty() {
+    file_groups.validate()?;
+    if tabs.is_empty() && file_groups.is_empty() {
         return Err("SX 中没有可显示的曲线".into());
     }
     Ok(Session {
+        groups: file_groups,
         version: 1,
         active: 0,
         comparison: None,
@@ -677,6 +829,8 @@ mod tests {
             rf: None,
             log_x: false,
             radix: Radix::Binary,
+            group_view: None,
+            group_lanes: vec![],
             derivation: Some(Derivation {
                 plot: sets[0].name.clone(),
                 steps: vec![Step {
@@ -760,7 +914,8 @@ mod tests {
         let write = |runs: Vec<serde_json::Value>| {
             fs::write(
                 &source,
-                serde_json::to_vec(&serde_json::json!({"version":1,"active":0,"runs":runs})).unwrap(),
+                serde_json::to_vec(&serde_json::json!({"version":1,"active":0,"runs":runs}))
+                    .unwrap(),
             )
             .unwrap()
         };
@@ -776,5 +931,4 @@ mod tests {
         write(vec![run(75.), run(25.)]);
         assert!(open(&saved).unwrap_err().contains("不唯一"));
     }
-
 }

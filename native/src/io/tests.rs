@@ -363,7 +363,9 @@ fn portable_workspace_keeps_all_runs_after_source_removal_and_publishes_atomical
         .unwrap()
         .remove(0);
     let a = LegacyView {
-        rf:None,
+        group_lanes: vec![],
+        overlay: false,
+        rf: None,
         left: 0.,
         right: 3e-9,
         cursors: [Some(1e-9), None],
@@ -372,7 +374,9 @@ fn portable_workspace_keeps_all_runs_after_source_removal_and_publishes_atomical
         radix: Some("十六进制".into()),
     };
     let b = LegacyView {
-        rf:None,
+        group_lanes: vec![],
+        overlay: false,
+        rf: None,
         left: 0.,
         right: 5.,
         cursors: [None, Some(2.)],
@@ -400,7 +404,7 @@ fn portable_workspace_keeps_all_runs_after_source_removal_and_publishes_atomical
     );
     let kept = std::fs::read(&target).unwrap();
     let mut bad = analog.clone();
-    bad.signals[0].y = Values::Analog(vec![3.]);
+    bad.signals[0].y = Values::analog(vec![3.]);
     assert!(write_portable_session(&target, &[(&bad, a)], 0).is_err());
     assert_eq!(std::fs::read(target).unwrap(), kept);
 }

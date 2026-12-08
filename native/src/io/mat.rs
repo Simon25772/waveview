@@ -153,7 +153,7 @@ pub(super) fn read(d: &[u8]) -> Result<Vec<Dataset>, String> {
                 return Err("MAT axis outside saved bounds".into());
             }
             let y = match kind.as_str() {
-                "analog" => Values::Analog(m.re[m.r..].to_vec()),
+                "analog" => Values::analog(m.re[m.r..].to_vec()),
                 "digital" | "bus" => {
                     let mut bits = LogicSamples::default();
                     for j in 0..m.r {
@@ -346,7 +346,7 @@ pub fn write_mat(mut out: impl Write, data: &Dataset, selected: &[usize]) -> std
         }
         match &s.y {
             Values::Analog(v) => {
-                for y in v {
+                for y in v.iter() {
                     out.write_all(&y.to_le_bytes())?
                 }
             }

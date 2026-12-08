@@ -171,7 +171,7 @@ impl State {
         };
         let y = match &w.samples {
             Samples::Loaded(s) => s.y.clone(),
-            Samples::Analog(_, y) => Values::Analog(y.clone()),
+            Samples::Analog(_, y) => Values::analog(y.clone()),
             Samples::Logic(_, y) => Values::Logic(y.clone().into()),
         };
         let base = Signal {
@@ -188,7 +188,7 @@ impl State {
                 Signal {
                     name: format!("{name} · Im"),
                     x,
-                    y: Values::Analog(im.clone()),
+                    y: Values::analog(im.clone()),
                 },
             ]);
         }

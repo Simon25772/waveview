@@ -275,7 +275,7 @@ mod tests {
         let analog = Signal {
             name: "tri".into(),
             x: vec![0., 1., 2., 3., 4.].into(),
-            y: Values::Analog(vec![0., 1., 0., 1., 0.]),
+            y: Values::analog(vec![0., 1., 0., 1., 0.]),
         };
         let r = measure(&analog, [0., 4.], None).unwrap();
         assert_eq!(r.period.value(), Some(2.));

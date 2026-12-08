@@ -79,7 +79,7 @@ pub(super) fn read(data: &str, name: String) -> Result<Vec<Dataset>, String> {
                         columns.push(Column {
                             x: Vec::new(),
                             y: if real {
-                                Values::Analog(vec![])
+                                Values::analog(vec![])
                             } else {
                                 Values::Logic(LogicSamples::default())
                             },
@@ -128,7 +128,7 @@ pub(super) fn read(data: &str, name: String) -> Result<Vec<Dataset>, String> {
         };
         let col = &mut columns[index];
         match &mut col.y {
-            Values::Analog(y) => y.push(if prefix == b'r' {
+            Values::Analog(y) => Arc::make_mut(y).push(if prefix == b'r' {
                 number(value)?
             } else {
                 f64::NAN
