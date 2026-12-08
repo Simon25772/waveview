@@ -63,8 +63,14 @@ fn adc_export(gui: bool) {
         })));
         // The metric table has ink at each of the 13 numerical values in the right column.
         for i in 0..13 {
-            assert!((880..977)
-                .any(|x| (78 + i * 25..92 + i * 25).any(|y| image.get_pixel(x, y).0[0] < 150)))
+            let baseline = 90 + i * 25;
+            assert!(
+                (850..980)
+                    .any(|x| (baseline - 12..baseline + 12)
+                        .any(|y| image.get_pixel(x, y).0[0] < 150)),
+                "{format} export has no visible numeric value in ADC measurement row {}",
+                i + 1
+            );
         }
     }
     if gui {

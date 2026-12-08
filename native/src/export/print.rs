@@ -38,6 +38,32 @@ pub(super) fn write(path: &Path, svg: &str) -> Result<(), String> {
         .to_ascii_lowercase();
     write_svg_image(path, svg, &ext)
 }
+
+fn select_sans_serif(db: &mut usvg::fontdb::Database) {
+    use usvg::fontdb::{Family, Query};
+    // Fontconfig can nominate a family which is not installed. usvg drops the
+    // entire text node when it cannot resolve its initial font.
+    let families = [
+        Family::SansSerif,
+        Family::Name("DejaVu Sans"),
+        Family::Name("Liberation Sans"),
+        Family::Name("Noto Sans"),
+        Family::Name("FreeSans"),
+        Family::Name("Arial"),
+    ];
+    let face = db
+        .query(&Query {
+            families: &families,
+            ..Default::default()
+        })
+        .and_then(|id| db.face(id))
+        .or_else(|| db.faces().find(|face| !face.monospaced))
+        .or_else(|| db.faces().next());
+    if let Some((name, _)) = face.and_then(|face| face.families.first()) {
+        db.set_sans_serif_family(name.clone());
+    }
+}
+
 pub(crate) fn write_svg_image(path: &Path, svg: &str, ext: &str) -> Result<(), String> {
     if ext == "svg" {
         return session::atomic_write(path, |out| out.write_all(svg.as_bytes()));
@@ -49,10 +75,18 @@ pub(crate) fn write_svg_image(path: &Path, svg: &str, ext: &str) -> Result<(), S
     let db = FONTS.get_or_init(|| {
         let mut db = usvg::fontdb::Database::new();
         db.load_system_fonts();
+        select_sans_serif(&mut db);
         Arc::new(db)
     });
+    if db.is_empty() && svg.contains("<text") {
+        return Err(
+            "No system fonts available to render plot labels. Install a font such as DejaVu Sans."
+                .into(),
+        );
+    }
     let options = usvg::Options {
         fontdb: db.clone(),
+        font_family: db.family_name(&usvg::fontdb::Family::SansSerif).to_owned(),
         ..Default::default()
     };
     let tree = usvg::Tree::from_data(svg.as_bytes(), &options).map_err(|e| e.to_string())?;
@@ -98,6 +132,25 @@ pub(crate) fn write_svg_image(path: &Path, svg: &str, ext: &str) -> Result<(), S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unavailable_generic_font_resolves_to_an_installed_face() {
+        use usvg::fontdb::{Database, Family, Query};
+        let mut db = Database::new();
+        db.load_system_fonts();
+        db.set_sans_serif_family("Unavailable report typeface");
+        let query = Query {
+            families: &[Family::SansSerif],
+            ..Default::default()
+        };
+        assert!(db.query(&query).is_none());
+        select_sans_serif(&mut db);
+        assert!(
+            db.query(&query).is_some(),
+            "no installed font for report text"
+        );
+    }
+
     #[test]
     fn exported_plot_formats_are_readable() {
         let temp = tempfile::tempdir().unwrap();
