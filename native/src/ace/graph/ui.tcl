@@ -69,6 +69,7 @@ proc ::waveformstudio::library {} {
     if {$catalog eq $signature} return
     set catalog $signature
     set entries [wvs_chart_library]
+    if {[info commands ::waveformstudio::desktop::indexLibrary] ne ""} {::waveformstudio::desktop::indexLibrary $entries;return}
     set signals {}
     set names {}
     foreach entry $entries {
@@ -110,7 +111,7 @@ proc ::waveformstudio::refresh {} {
         if {![winfo exists $canvas]} {
             canvas $canvas -width 360 -height 200 -background #101b24 -highlightthickness 0
             bind $canvas <Configure> [list ::waveformstudio::draw $id]
-            bind $canvas <Button-1> [list ::waveformstudio::cursor $id %x]
+            bind $canvas <Button-1> [list ::waveformstudio::desktop::mark $id %x %y]
             bind $canvas <MouseWheel> [list ::waveformstudio::zoom $id %x %D]
             bind $canvas <Button-4> [list ::waveformstudio::zoom $id %x 1]
             bind $canvas <Button-5> [list ::waveformstudio::zoom $id %x -1]
@@ -175,6 +176,8 @@ proc ::waveformstudio::draw {id} {
         $c create text $right 12 -text $label -fill #a6e3bc -anchor e -tags {ticklabel rightaxis}
     }
     $c create rectangle $left $top $right $bottom -outline #647e8c
+    set mask [wvs_chart_eye_mask $id]
+    if {[llength $mask] && ![lindex $mask 1]} {::waveformstudio::desktop::drawMask $c $mask $left $top $dx $dy}
     foreach line $lines {
         lassign $line key text color style thickness samples
         set dash [lindex {{} {6 3} {2 3} {6 3 2 3} {10 4} {3 2} {8 3 2 3} {8 3 2 3 2 3} {10 3 5 3}} $style]
@@ -186,23 +189,21 @@ proc ::waveformstudio::draw {id} {
             if {$samples} {foreach {x y} $coords {
                 if {$x>=$left && $x<=$right && $y>=$top && $y<=$bottom} {$c create oval [expr {$x-2}] [expr {$y-2}] [expr {$x+2}] [expr {$y+2}] -fill $color -outline {} -tags samples}
             }}
-            if {[llength $coords]>=4} {$c create line {*}$coords -width $thickness -fill $color -dash $dash -tags trace}
+            if {[llength $coords]>=4} {$c create line {*}$coords -width $thickness -fill $color -dash $dash -tags [list trace $key]}
             if {[llength $coords]==2} {
                 lassign $coords x y
-                $c create oval [expr {$x-2}] [expr {$y-2}] [expr {$x+2}] [expr {$y+2}] -fill $color -outline {} -tags trace
+                $c create oval [expr {$x-2}] [expr {$y-2}] [expr {$x+2}] [expr {$y+2}] -fill $color -outline {} -tags [list trace $key]
             }
         }
     }
+    if {[llength $mask] && [lindex $mask 1]} {::waveformstudio::desktop::drawMask $c $mask $left $top $dx $dy}
     # Mask geometry outside the axes and keep tick labels above the masks.
     foreach box [list [list 0 0 $w $top] [list 0 $bottom $w $h] [list 0 $top $left $bottom] [list $right $top $w $bottom]] {
         $c create rectangle {*}$box -fill #101b24 -outline {}
     }
     $c raise ticklabel
-    set cap $name
-    foreach line $lines {if {$cap ne ""} {append cap "    "}; append cap [lindex $line 1]}
-    foreach axis {x y} a [list $xa $ya] {if {[lindex $a 2] ne ""} {append cap "   $axis: [lindex $a 2]"}}
     lassign [dict get [dict create left [list 8 w] right [list [expr {$w-8}] e] center [list [expr {$w/2}] center]] [dict get $::waveformstudio::prefs signame_align]] cx anchor
-    $c create text $cx 12 -text $cap -anchor $anchor -fill #e1e8ed -tags signalcaption
+    ::waveformstudio::desktop::caption $c $cx $anchor $name $lines $xa $ya
     foreach cur $cursors {lassign $cur value pos; if {$pos>=0 && $pos<=1} {
         set x [expr {$left+$pos*$dx}]; $c create line $x $top $x $bottom -fill #f1b879 -dash {3 2} -tags cursor
         $c create text [expr {$x+4}] [expr {$top+5}] -anchor nw -text [format %.4g $value] -fill #f1b879

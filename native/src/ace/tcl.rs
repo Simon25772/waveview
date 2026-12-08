@@ -278,6 +278,8 @@ pub(super) fn run(script: &Path, arg: &str, gui: bool) -> Result<i32, String> {
         }
         for &cmd in super::COMMANDS
             .iter()
+            .chain(super::design::COMMANDS)
+            .chain(super::files::COMMANDS)
             .chain(super::preferences::COMMANDS)
             .chain(if gui { super::graph::COMMANDS } else { &[] })
         {
@@ -290,7 +292,12 @@ pub(super) fn run(script: &Path, arg: &str, gui: bool) -> Result<i32, String> {
                 None,
             );
         }
-        let setup = CString::new(include_str!("startup.tcl")).unwrap();
+        let setup = CString::new(concat!(
+            include_str!("startup.tcl"),
+            "\n",
+            include_str!("graph/desktop_common.tcl")
+        ))
+        .unwrap();
         if (api.eval)(i, setup.as_ptr(), 0) != 0 {
             return Err(variable(api, i, "errorInfo"));
         }
@@ -309,7 +316,13 @@ pub(super) fn run(script: &Path, arg: &str, gui: bool) -> Result<i32, String> {
                 "\n",
                 include_str!("graph/keyboard.tcl"),
                 "\n",
-                include_str!("graph/console.tcl")
+                include_str!("graph/console.tcl"),
+                "\n",
+                include_str!("graph/desktop.tcl"),
+                "\n",
+                include_str!("design/ui.tcl"),
+                "\n",
+                include_str!("measure_cmds/adc_gui.tcl")
             ))
             .unwrap();
             let status = (api.eval)(i, ui.as_ptr(), 0);

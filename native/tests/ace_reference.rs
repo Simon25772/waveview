@@ -256,7 +256,8 @@ fn b04_statistical_eye_probability_matrices() {
         assert_eq!(
             String::from_utf8(result.stdout)
                 .unwrap()
-                .lines().collect::<Vec<_>>(),
+                .lines()
+                .collect::<Vec<_>>(),
             expected.lines().collect::<Vec<_>>()
         );
     }

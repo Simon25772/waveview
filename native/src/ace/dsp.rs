@@ -69,7 +69,7 @@ impl State {
             self.publish(&format!("D2A({source_name})"), unit, samples, 0, None)
         }
     }
-    pub(super) fn adc_noise(&self, name: &str, opts: &[&str]) -> Answer {
+    pub(super) fn adc_noise(&mut self, name: &str, opts: &[&str]) -> Answer {
         let mut fields = BTreeMap::new();
         let mut params = opts.iter().copied();
         while let Some(k) = params.next() {
@@ -105,7 +105,7 @@ impl State {
             return Err("invalid ADC sampling rate or input".into());
         }
         let factor = w.factor();
-        let (v, duration) = if fields.contains_key("-measdata") {
+        let (v, duration, start_time) = if fields.contains_key("-measdata") {
             let start = get("-start", "0")
                 .parse::<usize>()
                 .map_err(|_| "invalid ADC sample index")?;
@@ -120,7 +120,7 @@ impl State {
             {
                 return Err("ADC input needs uniform sample times".into());
             }
-            (data.to_vec(), n as f64 * dt)
+            (data.to_vec(), n as f64 * dt, t[0] * factor)
         } else {
             let start = fields
                 .get("-start")
@@ -144,7 +144,7 @@ impl State {
                         .unwrap_or(f64::NAN)
                 })
                 .collect();
-            (v, n as f64 / fs)
+            (v, n as f64 / fs, start)
         };
         if v.iter().any(|v| !v.is_finite()) {
             return Err("invalid ADC sample".into());
@@ -185,6 +185,7 @@ impl State {
             })
             .map(Complex64::from)
             .collect();
+        let codes: Vec<_> = buf.iter().map(|z| z.re).collect();
         let mean = buf.iter().sum::<Complex64>() / n as f64;
         for v in &mut buf {
             *v -= mean;
@@ -242,16 +243,48 @@ impl State {
         }
         let db = |a: f64, b: f64| 10.0 * (a.log10() - b.log10());
         let sinad = db(fund, noise + dist);
-        Ok([
+        let metrics = [
             (sinad - 1.76) / 6.02,
             sinad,
             db(fund, snr_noise),
             db(dist, fund),
             db(fund, spur),
-        ]
-        .iter()
-        .map(|v| format!("{v:.6}"))
-        .collect::<Vec<_>>()
-        .join(" "))
+        ];
+        let spur_bin = (1..=end)
+            .filter(|i| *i != k)
+            .min_by(|a, b| p(*b).total_cmp(&p(*a)))
+            .unwrap();
+        let adjacent = [k - 1, k + 1]
+            .into_iter()
+            .filter(|&j| {
+                j > 0
+                    && j <= end
+                    && !(2..=order).any(|h| {
+                        let bin = h * k % n;
+                        bin.min(n - bin) == j
+                    })
+            })
+            .map(p)
+            .sum();
+        self.adc_report = Some(super::measure_cmds::adc::Report::new(
+            w.name.clone(),
+            codes,
+            start_time,
+            duration,
+            k,
+            mean.re,
+            buf[k] * (2. / n as f64),
+            (0..=end)
+                .map(|i| db(if i == 0 { p(i) * 0.5 } else { p(i) }, fund))
+                .collect(),
+            metrics,
+            spur_bin,
+            db(adjacent, fund),
+        ));
+        Ok(metrics
+            .iter()
+            .map(|v| format!("{v:.6}"))
+            .collect::<Vec<_>>()
+            .join(" "))
     }
 }

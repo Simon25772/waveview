@@ -28,7 +28,7 @@ Rust 桌面版支持分屏联动、双游标、计算器、PWL 激励编辑、FF
 | 对比并生成报告 | `waveview-rust -compare checks.rule report.csv --fail-on-diff` |
 | 使用已授权的本机工具生成 WDF | `waveview-rust -c --vendor-local results.raw` |
 
-对照 b04 实际运行原版得到的结果，49 个 Tcl 脚本有 48 个通过逐字或数值容差比较。剩余的 `catalog_eye.tcl` 可完整运行，22 行中有 7 行与 b04 逐字一致；抖动、眼宽和眼罩判定等仍有差异。另已验证 Perl 原版回归和 FourStar 上的实际 X11 窗口操作。该统计限于这些脚本。商业 EDA 联动、未覆盖的 SX 属性和旧版专题工作流仍需独立验收。[数值回归](native/tests/ace_reference.rs) · [图形回归](native/tests/ace_gui_reference.rs) · [交互与测量回归](native/tests/ace_graph_metrics.rs)
+对照 b04 实际运行原版得到的结果，49 个 Tcl 脚本有 48 个通过逐字或数值容差比较。剩余的 `catalog_eye.tcl` 可完整运行，22 行中有 7 行与 b04 逐字一致；抖动、眼宽和眼罩判定等仍有差异。在实际 Tk 窗口中枚举 ACE 命令，367 个记录在案的名称中注册了 342 个（93.2%），包含 v0.5 验收过的全部 336 个名称。名称覆盖和脚本比对衡量不同的范围。另已验证 Perl 原版回归和 FourStar 上的实际 X11 窗口操作。部分商业 EDA 联动、未覆盖的 SX 属性和旧版专题工作流仍需独立验收。[ACE 接口清点](native/tests/ace_inventory.rs) ·[数值回归](native/tests/ace_reference.rs) · [图形回归](native/tests/ace_gui_reference.rs) · [交互与测量回归](native/tests/ace_graph_metrics.rs)
 
 在仓库根目录执行以下命令可运行 Rust 测试。第二行需要可用的桌面显示或 Linux 的 Xvfb。通过 `WAVEVIEW_TCL_LIBRARY` 可选择 Tcl 8.6 或 9 的动态库，`WAVEVIEW_WISH` 可选择 Linux 图形终端使用的 wish。
 

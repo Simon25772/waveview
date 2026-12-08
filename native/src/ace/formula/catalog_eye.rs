@@ -209,50 +209,7 @@ fn bounds(e: &FoldedEye) -> Result<(f64, f64), String> {
     }
     Ok((lo, hi))
 }
-type P = [f64; 2];
-fn cross(a: P, b: P, c: P) -> f64 {
-    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-}
-fn collides(e: &FoldedEye, center: P, w: f64, h: f64, shoulder: f64) -> bool {
-    // Normalize to the mask so comparisons do not mix seconds with volts.
-    let s = shoulder / w;
-    let q = [
-        [-0.5, 0.],
-        [-0.5 + s, -0.5],
-        [0.5 - s, -0.5],
-        [0.5, 0.],
-        [0.5 - s, 0.5],
-        [-0.5 + s, 0.5],
-        [-0.5, 0.],
-    ];
-    for path in &e.paths {
-        for pair in path.windows(2) {
-            let mut enter: f64 = 0.;
-            let mut leave: f64 = 1.;
-            let norm = |v: P| [(v[0] - center[0]) / w, (v[1] - center[1]) / h];
-            let (a, b) = (norm(pair[0]), norm(pair[1]));
-            if [a, b].into_iter().flatten().any(|v| !v.is_finite()) {
-                continue;
-            }
-            for edge in q.windows(2) {
-                let (u, v) = (cross(edge[0], edge[1], a), cross(edge[0], edge[1], b));
-                if u < 0. && v < 0. {
-                    enter = 2.;
-                    break;
-                }
-                if u < 0. {
-                    enter = enter.max(u / (u - v));
-                } else if v < 0. {
-                    leave = leave.min(u / (u - v));
-                }
-            }
-            if enter <= leave {
-                return true;
-            }
-        }
-    }
-    false
-}
+use crate::analysis::eye::display::collides;
 pub(super) fn supports(op: &str) -> bool {
     matches!(
         op,

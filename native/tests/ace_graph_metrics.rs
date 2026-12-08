@@ -129,3 +129,55 @@ sx_exit
         String::from_utf8_lossy(&run.stderr)
     );
 }
+
+#[test]
+#[ignore = "requires a graphical Tk display"]
+fn plot_line_pick_window_actions_and_canvas_image_export() {
+    let _display = DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let work = tempfile::tempdir().unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_waveview-rust"))
+        .current_dir(work.path())
+        .arg("-ace_gui")
+        .arg(root.join("tests/desktop_cmds.tcl"))
+        .arg("-ace_cmd_arg")
+        .arg(root.join("../tests/reference/transfer.raw"))
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let report = fs::read_to_string(work.path().join("hist-report.txt")).unwrap();
+    let values = report
+        .lines()
+        .skip_while(|s| *s != "# v(t)")
+        .skip(1)
+        .collect::<Vec<_>>();
+    assert_eq!(values, ["μ=3", "σ=2.65", "RANGE=7", "BIN-Width=1.75"]);
+    let png = image::open(work.path().join("regular.png"))
+        .unwrap()
+        .to_rgb8();
+    let jpeg = image::open(work.path().join("regular.jpg"))
+        .unwrap()
+        .to_rgb8();
+    assert_eq!(png.dimensions(), jpeg.dimensions());
+    assert!(png.width() > 400 && png.height() > 300);
+    let trace_pixels = png
+        .pixels()
+        .filter(|p| p[1] > 180 && p[0] < 80 && p[2] < 80)
+        .count();
+    assert!(
+        trace_pixels > 35,
+        "captured output contains no green waveform"
+    );
+    let small = image::load_from_memory_with_format(
+        &fs::read(work.path().join("tiny.output")).unwrap(),
+        image::ImageFormat::Jpeg,
+    )
+    .unwrap();
+    assert_eq!(small.height(), 140);
+    let ps = fs::read_to_string(work.path().join("regular.ps")).unwrap();
+    assert!(ps.starts_with("%!PS-Adobe") && ps.contains("colorimage") && ps.contains("showpage"));
+}

@@ -1,4 +1,5 @@
 //! Export the selected traces and publish a completed file atomically.
+mod formats;
 use super::{formula::general, number, Answer, State, Wave};
 use std::{
     collections::BTreeSet,
@@ -294,7 +295,8 @@ impl State {
             ["sx_export_bus_index_style", style @ ("_#" | "_#_" | "[#]" | "<#>")] => {
                 e.style = (*style).into()
             }
-            [kind @ ("sx_export_data" | "sx_export_pwl"), filename, spec, opts @ ..] => {
+            [kind @ ("sx_export_data" | "sx_export_pwl" | "sx_export_mfile" | "sx_export_out"
+            | "sx_export_vcd"), filename, spec, opts @ ..] => {
                 if opts.iter().any(|s| !matches!(*s, "-nox" | "-netname")) {
                     return Err("unsupported export option".into());
                 }
@@ -327,16 +329,20 @@ impl State {
                     })
                     .collect::<Vec<_>>();
                 let path = Path::new(filename);
+                self.guard_destination(path)?;
                 let dir = path
                     .parent()
                     .filter(|p| !p.as_os_str().is_empty())
                     .unwrap_or(Path::new("."));
                 let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(write_error)?;
                 let mut out = BufWriter::new(temp.as_file_mut());
-                if *kind == "sx_export_data" {
-                    e.table(&mut out, &waves, &names, opts.contains(&"-nox"))?;
-                } else {
-                    e.pwl(&mut out, &waves, &names)?;
+                match *kind {
+                    "sx_export_data" => {
+                        e.table(&mut out, &waves, &names, opts.contains(&"-nox"))?
+                    }
+                    "sx_export_pwl" => e.pwl(&mut out, &waves, &names)?,
+                    "sx_export_mfile" => e.matlab(&mut out, &waves, &names)?,
+                    _ => e.changes(&mut out, kind, &waves, &names)?,
                 }
                 out.flush().map_err(write_error)?;
                 drop(out);

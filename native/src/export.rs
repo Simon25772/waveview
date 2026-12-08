@@ -6,6 +6,7 @@ use crate::{
 };
 use std::{fmt::Write as _, path::Path};
 mod print;
+pub(crate) use print::write_svg_image;
 const COLORS: [&str; 6] = [
     "#13795f", "#a15f12", "#4b68a7", "#8f4685", "#5d7632", "#496d75",
 ];

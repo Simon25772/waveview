@@ -60,6 +60,7 @@ fn run() -> Result<(), String> {
     let mut ace_gui = false;
     let mut perl = false;
     let mut console = false;
+    let mut log = None;
     let mut view_session = None;
     let mut comparison = None;
     let mut fail_on_diff = false;
@@ -90,6 +91,11 @@ fn run() -> Result<(), String> {
                 ))
             }
             Some("-console") => console = true,
+            Some("-log") => {
+                log = Some(PathBuf::from(
+                    args.next().ok_or("-log requires a Tcl log file")?,
+                ))
+            }
             Some("-c") => convert = true,
             Some("-r") => {
                 let raw = args.next().ok_or("-r requires a compression mode")?;
@@ -205,6 +211,23 @@ fn run() -> Result<(), String> {
     }
     if let Some(session) = view_session {
         paths.insert(0, session);
+    }
+    if let Some(ref log) = log {
+        let mut inputs: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
+        if let Some(ref file) = ace_script {
+            inputs.push(file.as_path());
+        }
+        if let Some(ref rc) = preferences {
+            inputs.push(Path::new(rc));
+        }
+        session::check_destination(log, inputs.into_iter())?;
+        session::atomic_write(log, |f| {
+            std::io::Write::write_all(f, b"# Waveform Studio Tcl log\n")
+        })?;
+        std::env::set_var("WVS_ACE_LOG", log);
+        if ace_script.is_none() {
+            console = true;
+        }
     }
     if let Some(rc) = preferences {
         std::env::set_var("WAVEVIEW_SPXRC", rc);

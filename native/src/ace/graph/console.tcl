@@ -31,6 +31,7 @@ proc ::waveformstudio::console::submit {} {
     variable position
     set command [string trim [.console.cmd get]]
     if {$command eq {}} return
+    sx_log $command
     lappend history $command
     set position [llength $history]
     .console.cmd delete 0 end

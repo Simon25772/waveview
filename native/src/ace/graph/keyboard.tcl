@@ -62,7 +62,7 @@ proc ::waveformstudio::keyAction {action} {
     set p [sx_current_panel]
     switch -- $action {
         menuToggleBrowser {
-            if {.body.library in [.body panes]} {.body forget .body.library} else {.body insert 0 .body.library -weight 0}
+            if {".body.library" in [.body panes]} {.body forget .body.library} else {.body insert 0 .body.library -weight 0}
         }
         RBBarShowHide {
             if {[winfo ismapped .tools]} {pack forget .tools} else {pack .tools -before .body -side top -fill x}

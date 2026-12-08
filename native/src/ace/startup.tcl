@@ -78,3 +78,38 @@ proc ::waveformstudio::with_functions {expression depth} {
     }
     return [::waveformstudio::equation $expression]
 }
+
+# Execute user transformations in the same Tcl interpreter as the caller.
+proc sx_transport_wave {wave callback args} {
+    if {[llength $args] && ([llength $args]!=2 || [lindex $args 0] ne "-name")} {error "expected -name NAME"}
+    set id $wave
+    if {![sx_wave_is_analog $id]} {set id [lindex [sx_signal $wave] 0]}
+    if {$id eq "" || ![sx_wave_is_analog $id]} {error "select an analog waveform"}
+    set procname [uplevel 1 [list namespace which -command $callback]]
+    if {$procname eq {}} {error "unknown Tcl procedure $callback"}
+    set name [expr {[llength $args] ? [lindex $args 1] : "[sx_get_wave_fullname $id]_transport"}]
+    set index [wvs_source_sweep_index $id]
+    set samples {}
+    set i 0
+    foreach pair [wvs_transport_samples $id] {
+        lassign $pair x y
+        set value [uplevel #0 [list $procname $x $y $i $index]]
+        if {![string is double -strict $value]} {error "non-numeric result at sample $i"}
+        lappend samples [list $x $value]
+        incr i
+    }
+    set result [sx_create_signal $name analog 1]
+    foreach pair $samples {sx_append_real $result {*}$pair}
+    return $result
+}
+namespace eval ::waveformstudio {variable journal {}; variable logfile {}}
+if {[info exists ::env(WVS_ACE_LOG)]} {set ::waveformstudio::logfile $::env(WVS_ACE_LOG)}
+proc sx_log {command} {
+    if {![string length [string trim $command]]} return
+    lappend ::waveformstudio::journal $command
+    if {[llength $::waveformstudio::journal]>10000} {set ::waveformstudio::journal [lrange $::waveformstudio::journal end-9999 end]}
+    if {$::waveformstudio::logfile ne {}} {
+        set stream [open $::waveformstudio::logfile a]
+        try {fconfigure $stream -encoding utf-8; puts $stream $command} finally {close $stream}
+    }
+}

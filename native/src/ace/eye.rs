@@ -4,6 +4,7 @@ use std::{borrow::Cow, collections::BTreeMap};
 
 #[derive(Clone)]
 pub(super) struct Eye {
+    pub(super) mask: Option<crate::analysis::eye::display::Mask>,
     pub(super) waves: Vec<String>,
     pub(super) folded: std::sync::Arc<FoldedEye>,
     pub(super) report: EyeReport,
@@ -151,6 +152,7 @@ impl State {
                 self.eyes.insert(
                     key.clone(),
                     Eye {
+                        mask: None,
                         waves,
                         folded: folded.into(),
                         report: EyeReport::new(),
@@ -181,6 +183,11 @@ impl State {
             }
             ["sx_query_eye", eye, name] => {
                 let eye = self.eyes.get(*eye).ok_or("unknown eye")?;
+                if *name == "mask_pass" {
+                    if let Some(m) = &eye.mask {
+                        return Ok(u8::from(m.passed).to_string());
+                    }
+                }
                 if *name == "phase" {
                     return Ok(eye.folded.config.phase.to_string());
                 }

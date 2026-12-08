@@ -18,7 +18,7 @@ fn values(w: &Wave) -> std::borrow::Cow<'_, [f64]> {
         })
         .collect()
 }
-fn histogram(w: &Wave, bins: usize) -> Option<(f64, f64, Vec<usize>)> {
+pub(super) fn histogram(w: &Wave, bins: usize) -> Option<(f64, f64, Vec<usize>)> {
     let ys = values(w);
     let (lo, hi) = ys
         .iter()

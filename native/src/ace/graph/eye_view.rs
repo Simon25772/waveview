@@ -26,7 +26,7 @@ impl Graph {
         }
         Ok(p.into())
     }
-    fn panel_eye(&mut self, s: &mut State, p: &str) -> Answer {
+    pub(super) fn panel_eye(&mut self, s: &mut State, p: &str) -> Answer {
         let panel = self.panel(p)?;
         if panel.kind != "eyediag" || panel.lines.is_empty() {
             return Ok(NULL.into());

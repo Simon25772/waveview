@@ -3574,6 +3574,7 @@ dependencies = [
  "flate2",
  "glob",
  "image",
+ "libc",
  "libloading",
  "resvg",
  "rfd",

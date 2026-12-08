@@ -48,7 +48,7 @@ impl Events {
     }
 }
 impl Wave {
-    fn numeric(&self, i: usize) -> Option<f64> {
+    pub(super) fn numeric(&self, i: usize) -> Option<f64> {
         if let Some(y) = self.analog() {
             return Some(y[i]);
         }
@@ -104,6 +104,15 @@ impl Wave {
     }
 }
 impl Scan {
+    pub(super) fn reload(&mut self, wave: &Wave) {
+        self.events = wave
+            .events(&self.kind, self.level)
+            .unwrap_or(Events::Released);
+        self.position = 0;
+        self.started = false;
+        self.coordinate = None;
+    }
+
     fn moveto(&mut self, w: &Wave, method: &str, count: isize) -> bool {
         let n = self.events.len(w);
         if n == 0 {

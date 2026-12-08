@@ -36,13 +36,13 @@ pub(super) fn write(path: &Path, svg: &str) -> Result<(), String> {
         .and_then(|s| s.to_str())
         .unwrap_or("svg")
         .to_ascii_lowercase();
+    write_svg_image(path, svg, &ext)
+}
+pub(crate) fn write_svg_image(path: &Path, svg: &str, ext: &str) -> Result<(), String> {
     if ext == "svg" {
         return session::atomic_write(path, |out| out.write_all(svg.as_bytes()));
     }
-    if !matches!(
-        ext.as_str(),
-        "pdf" | "png" | "jpg" | "jpeg" | "bmp" | "ps" | "eps"
-    ) {
+    if !matches!(ext, "pdf" | "png" | "jpg" | "jpeg" | "bmp" | "ps" | "eps") {
         return Err(format!("不支持的绘图输出格式 {ext}"));
     }
     static FONTS: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
@@ -83,7 +83,7 @@ pub(super) fn write(path: &Path, svg: &str) -> Result<(), String> {
     if ext == "ps" || ext == "eps" {
         return session::atomic_write(path, |out| write_postscript(out, &image));
     }
-    let format = match ext.as_str() {
+    let format = match ext {
         "png" => ImageFormat::Png,
         "jpg" | "jpeg" => ImageFormat::Jpeg,
         _ => ImageFormat::Bmp,

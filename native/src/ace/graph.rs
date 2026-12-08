@@ -1,7 +1,9 @@
 //! ACE graphical objects. Script and canvas actions share handles and the same model.
 mod advanced;
+mod desktop_cmds;
 mod eye_view;
 mod notes;
+mod panel_tools;
 mod readout;
 mod rf;
 mod scene;
@@ -11,6 +13,20 @@ use super::{formula::general, list, next_in, number, Answer, State, NULL};
 use std::collections::BTreeMap;
 
 pub(super) const COMMANDS: &[&str] = &[
+    "sx_expand_bus",
+    "sx_config_eye",
+    "sx_get_eye_cursor_height",
+    "sx_get_eye_cursor_width",
+    "sx_export_hist_meas",
+    "wvs_chart_eye_mask",
+    "sx_add_cursor_pair",
+    "sx_cursor_value",
+    "sx_get_plot_lines",
+    "sx_append_spec_line",
+    "sx_set_wv_testbench",
+    "sx_set_wv_userinfo",
+    "wvs_chart_resolve_wave",
+    "wvs_chart_write_image",
     "wvs_chart_scene",
     "wvs_chart_right_axis",
     "wvs_chart_library",
@@ -171,6 +187,8 @@ const PALETTE: [[u8; 3]; 8] = [
 ];
 #[derive(Default)]
 struct View {
+    userinfo: String,
+    testbench: String,
     name: String,
     title: String,
     mode: String,
@@ -273,6 +291,9 @@ fn rgb(raw: &str) -> Result<[u8; 3], String> {
         .map_err(|_| "expected three RGB components".into())
 }
 impl Graph {
+    pub(super) fn data_reloaded(&mut self) {
+        self.version += 1;
+    }
     pub(super) fn new() -> Self {
         let mut g = Self {
             seq: 0,
@@ -551,6 +572,20 @@ impl Graph {
     fn command(&mut self, s: &mut State, a: &[&str]) -> Answer {
         let cmd = a[0];
         match a {
+            ["sx_expand_bus"
+            | "sx_config_eye"
+            | "sx_get_eye_cursor_height"
+            | "sx_get_eye_cursor_width"
+            | "sx_export_hist_meas"
+            | "wvs_chart_eye_mask", ..] => self.panel_tools(s, a),
+            ["sx_add_cursor_pair"
+            | "sx_cursor_value"
+            | "sx_get_plot_lines"
+            | "sx_append_spec_line"
+            | "sx_set_wv_testbench"
+            | "sx_set_wv_userinfo"
+            | "wvs_chart_resolve_wave"
+            | "wvs_chart_write_image", ..] => self.desktop_command(s, a),
             ["sx_display_eye"
             | "sx_get_eye"
             | "sx_add_eye_hcursor"
@@ -626,9 +661,13 @@ impl Graph {
                 empty()
             }
             ["wvs_chart_autoscale", p] => {
-                let panel=self.panels.get_mut(*p).ok_or("unknown panel")?;
-                for a in &mut panel.axes { a.visible=None; }
-                if let Some(rf)=&mut panel.rf { rf.radius=None; }
+                let panel = self.panels.get_mut(*p).ok_or("unknown panel")?;
+                for a in &mut panel.axes {
+                    a.visible = None;
+                }
+                if let Some(rf) = &mut panel.rf {
+                    rf.radius = None;
+                }
                 self.version += 1;
                 empty()
             }

@@ -78,10 +78,12 @@ impl Graph {
                 m => m,
             };
             rows.push(format!(
-                "waveview_begin {} {mode} {} {} wvs_active={}",
+                "waveview_begin {} {mode} {} {} {} {} wvs_active={}",
                 i + 1,
                 quote(&format!("name={}", view.name))?,
                 quote(&format!("wvtitle={}", view.title))?,
+                quote(&format!("userinfo={}", view.userinfo))?,
+                quote(&format!("testbench={}", view.testbench))?,
                 u8::from(*v == self.active)
             ));
             for (i, k) in view.panels.iter().enumerate() {
@@ -387,6 +389,8 @@ impl Graph {
                             view.name = (*n).into()
                         }
                         view.title = attrs.get("wvtitle").copied().unwrap_or("").into();
+                        view.userinfo = attrs.get("userinfo").copied().unwrap_or("").into();
+                        view.testbench = attrs.get("testbench").copied().unwrap_or("").into();
                         view.mode = match *mode {
                             "horiz" => "row",
                             "vert" => "column",

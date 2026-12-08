@@ -1,9 +1,12 @@
 //! Waveform ACE commands. Tcl itself parses programs, expands lists, and runs control flow.
+mod design;
 mod dsp;
 mod export;
 mod eye;
+mod files;
 mod formula;
 mod graph;
+mod measure_cmds;
 pub(crate) mod perl;
 mod preferences;
 mod scan;
@@ -250,6 +253,9 @@ const COMMANDS: &[&str] = &[
     "sx_a2d",
     "sx_d2a",
     "sx_adc_ac_noise",
+    "sx_dump_adc",
+    "sx_analysis_type",
+    "::waveformstudio::adc_chart",
     "sx_wf_fft",
     "sx_export_data",
     "sx_export_pwl",
@@ -302,6 +308,26 @@ const COMMANDS: &[&str] = &[
     "sx_get_wave_alias",
     "sx_set_wave_alias",
     "sx_is_obj",
+    "sx_meas_delay",
+    "sx_meas_delay2",
+    "sx_meas_duty",
+    "sx_meas_fail_return_NULL",
+    "sx_meas_freq",
+    "sx_meas_gain_m",
+    "sx_meas_lowpass",
+    "sx_meas_highpass",
+    "sx_meas_period",
+    "sx_meas_phase_m",
+    "sx_meas_risefall",
+    "sx_meas_slewrate",
+    "sx_meas_threshold",
+    "sx_meas_width",
+    "sx_meas_yield",
+    "sx_meas_baseline",
+    "sx_meas_topline",
+    "sx_meas_crossing",
+    "sx_reduce",
+    "sx_wf_derivative",
     "sx_meas_min",
     "sx_meas_max",
     "sx_meas_peak2peak",
@@ -600,6 +626,12 @@ impl Wave {
     }
 }
 struct State {
+    designs: design::Designs,
+    results: files::Results,
+    started: std::time::Instant,
+    measure_fail_null: bool,
+    analysis_filter: Option<measure_cmds::Analysis>,
+    adc_report: Option<measure_cmds::adc::Report>,
     graph: Option<graph::Graph>,
     arg: String,
     seq: usize,
@@ -619,8 +651,14 @@ struct State {
 impl State {
     fn new(arg: &str) -> Self {
         Self {
+            designs: Default::default(),
+            results: Default::default(),
+            started: std::time::Instant::now(),
             graph: None,
             arg: arg.into(),
+            measure_fail_null: false,
+            analysis_filter: None,
+            adc_report: None,
             seq: 0,
             order: vec![],
             files: BTreeMap::new(),
@@ -641,7 +679,9 @@ impl State {
         format!("wvs_{kind}_{}", self.seq)
     }
     fn open(&mut self, path: &str) -> Answer {
-        let path = Path::new(path)
+        let path = self
+            .results
+            .locate(Path::new(path))
             .canonicalize()
             .map_err(|e| format!("{path}: {e}"))?;
         let mut found: Vec<_> = self
@@ -652,7 +692,11 @@ impl State {
             .collect();
         if found.is_empty() {
             let carrier = carrier_magnitude(&path);
-            for data in io::load(&path)? {
+            let mut plots = io::load(&path)?;
+            if let Some(filter) = self.analysis_filter {
+                filter.select(&mut plots);
+            }
+            for data in plots {
                 let f = self.handle("file");
                 let mut waves = vec![];
                 for s in data.signals {
@@ -719,6 +763,7 @@ impl State {
             graph.detach_waves(&file.waves);
         }
         for w in &file.waves {
+            self.results.remove_wave(w);
             self.waves.remove(w);
         }
         self.families
@@ -989,6 +1034,8 @@ impl State {
     }
     fn equation(&mut self, expression: &str) -> Answer {
         let (name, body) = equation_name(expression);
+        let expanded = self.results.expand_equation(body)?;
+        let body = expanded.as_str();
         let val = formula::evaluate(
             body,
             |n, input_only| self.expression_operand(n, input_only),
@@ -1177,6 +1224,18 @@ impl State {
         Err(format!("no matching waveform {names}"))
     }
     fn dispatch(&mut self, args: &[&str]) -> Answer {
+        if let Some(result) = design::dispatch(self, args) {
+            return result;
+        }
+        if let Some(result) = self.result_command(args) {
+            return result;
+        }
+        if args.first().is_some_and(|cmd| {
+            cmd.starts_with("sx_meas_") || matches!(*cmd, "sx_reduce" | "sx_wf_derivative")
+        }) {
+            return self.measure_command(args);
+        }
+
         if let Some(answer) = self.preferences.command(args) {
             return answer;
         }
@@ -1192,6 +1251,26 @@ impl State {
             ["sx_equation" | "::waveformstudio::equation", expr] => self.equation(expr),
             [op @ ("sx_a2d" | "sx_d2a"), w, args @ ..] => self.convert_command(op, w, args),
             ["sx_adc_ac_noise", w, args @ ..] => self.adc_noise(w, args),
+            ["sx_analysis_type", kind] => {
+                self.analysis_filter = Some(measure_cmds::Analysis::parse(kind)?);
+                Ok(String::new())
+            }
+            ["sx_dump_adc" | "::waveformstudio::adc::save", path, kind] => {
+                let path = Path::new(path);
+                self.guard_destination(path)?;
+                self.adc_report
+                    .as_ref()
+                    .ok_or("run sx_adc_ac_noise before exporting the ADC report")?
+                    .dump(path, kind)?;
+                Ok(String::new())
+            }
+            ["::waveformstudio::adc_chart", mode, index] => {
+                self.adc_report
+                    .as_mut()
+                    .ok_or("no ADC report")?
+                    .select(mode, index)?;
+                Ok(String::new())
+            }
             ["sx_wf_fft", w, n, window, a, b] => {
                 let key = self.resolve_waves(w)?.remove(0);
                 let n = n.parse::<usize>().map_err(|_| "expected FFT length")?;
@@ -1372,6 +1451,8 @@ impl State {
             }
             ["sx_is_obj", id] => Ok(truth(
                 *id == NULL
+                    || self.designs.is_object(id)
+                    || self.results.writing(id)
                     || self.files.contains_key(*id)
                     || self.waves.contains_key(*id)
                     || self.families.contains_key(*id)
@@ -1381,24 +1462,6 @@ impl State {
             ["sx_get_waveform_prop", w, key] => self.wave(w)?.prop(key, None),
             ["sx_get_waveform_prop_between", w, key, x, y] => {
                 self.wave(w)?.prop(key, Some((number(x)?, number(y)?)))
-            }
-            [op, w, rest @ ..] if op.starts_with("sx_meas_") => {
-                let bounds = match rest {
-                    [] => None,
-                    ["-xrange", l, r] => Some((number(l)?, number(r)?)),
-                    ["-xrange", range] => {
-                        let p: Vec<_> = range
-                            .split(|c: char| c == ',' || c.is_whitespace())
-                            .filter(|x| !x.is_empty())
-                            .collect();
-                        if p.len() != 2 {
-                            return Err("expected two bounds".into());
-                        }
-                        Some((number(p[0])?, number(p[1])?))
-                    }
-                    _ => return Err("expected -xrange left right".into()),
-                };
-                self.wave(w)?.prop(&op[8..], bounds)
             }
             ["sx_create_signal" | "sx_add_wave", name, kind] => self.create(name, kind, "1"),
             ["sx_create_signal" | "sx_add_wave", name, kind, width] => {
