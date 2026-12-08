@@ -17,6 +17,8 @@ native/target/release/waveview-rust tests/reference/ramp.raw
 
 在一次 FourStar SSH/X11 对比中，显示同一个 RAW 文件的前四路信号，每路 1,000,001 点，绘图区宽 760 像素。连续缩放 12 次，含 Tk 画布更新和 X11 同步，最终安装入口复测时，v0.5.0 的单帧中位数为 828 ms，Rust 版为 58 ms，约快 14.2 倍。此前一次测得 582 ms 和 91 ms。网络、显示服务器和数据密度均会影响结果。可用仓库的基准程序在自己的连接上复测。[X11 对比基准](native/benchmarks/x11_compare.py)
 
+在 FourStar 的四路百万点波形上，一次排入 6,000 个缩放输入，早期 Rust 版在 24 秒后仍卡在进程间通信。修复后三轮分别在 1.14、1.35、1.20 秒处理完全部输入并完成保存。窗口会合并连续手势的重绘，仍按输入顺序处理游标、视图和保存操作。
+
 Rust 桌面版支持分屏联动、双游标、计算器、PWL 激励编辑、FFT、眼图和 RF 绘图。可导出 CSV、MATLAB v4、RAW、VCD、PWL 和 SVG、PDF、PNG、JPEG 等图形文件。macOS 发行包包含 Tcl/Tk，Windows 需解压整个目录，Linux 远程显示依赖系统 Tk。Perl 脚本使用本机的 Perl 解释器。
 
 | 常用入口 | 命令 |

@@ -22,6 +22,7 @@ namespace eval ::waveformstudio {
     variable active {}
     variable selection {}
     variable rendered
+    variable pendingRefresh {}
     variable prefs [dict create grid_brightness normal signame_align left gui_font small]
     variable exitStatus {}
 }
@@ -91,7 +92,13 @@ proc ::waveformstudio::coordinate {a t} {
     if {$scale eq "log" && $hi>$lo && $lo>0} {return [expr {exp(log($lo)+(log($hi)-log($lo))*$t)}]}
     return [expr {$lo+($hi-$lo)*$t}]
 }
+proc ::waveformstudio::queueRefresh {} {
+    variable pendingRefresh
+    if {$pendingRefresh eq ""} {set pendingRefresh [after idle ::waveformstudio::refresh]}
+}
 proc ::waveformstudio::refresh {} {
+    variable pendingRefresh
+    if {$pendingRefresh ne ""} {after cancel $pendingRefresh; set pendingRefresh {}}
     variable rendered
     variable views
     variable panels
@@ -230,9 +237,12 @@ proc ::waveformstudio::draw {id} {
     }
     if {[llength $readings]} {$c create text [expr {$right-5}] [expr {$top+5}] -anchor ne -text [join $readings "\n"] -fill #fece87 -tags readout}
 }
+proc ::waveformstudio::fraction {id pixel} {
+    return [expr {max(0.,min(1.,($pixel-69.)/max(1,[winfo width .body.plot.$id]-86)))}]
+}
 proc ::waveformstudio::at {id pixel} {
     variable rendered
-    return [coordinate [lindex $rendered($id) 4] [expr {max(0.,min(1.,($pixel-69.)/(max(1,[winfo width .body.plot.$id]-86))))}]]
+    return [coordinate [lindex $rendered($id) 4] [fraction $id $pixel]]
 }
 proc ::waveformstudio::cursor {id pixel} {
     focus .body.plot.$id
@@ -243,15 +253,18 @@ proc ::waveformstudio::cursor {id pixel} {
 proc ::waveformstudio::zoom {id pixel delta} {
     if {[sx_get_panel_type $id] in {smith polar}} {
         wvs_chart_rf_zoom $id [expr {$delta>0?0.8:1.25}]
-        ::waveformstudio::refresh
+        queueRefresh
         return
     }
     variable rendered
     sx_current_panel $id
     set f [expr {$delta>0 ? 0.8 : 1.25}]
-    set anchor [at $id $pixel]
-    lassign [lindex $rendered($id) 4] lo hi
-    if {$lo<$hi} {sx_set_x_range $id [expr {$anchor+($lo-$anchor)*$f}] [expr {$anchor+($hi-$anchor)*$f}]; refresh}
+    # Other wheel events may have changed the model since the last paint.
+    lassign [sx_get_x_range $id] lo hi
+    set axis [lreplace [lindex $rendered($id) 4] 0 1 $lo $hi]
+    set anchor [coordinate $axis [fraction $id $pixel]]
+    set a [expr {$anchor+($lo-$anchor)*$f}]; set b [expr {$anchor+($hi-$anchor)*$f}]
+    if {$a<$b} {sx_set_x_range $id $a $b; queueRefresh}
 }
 proc ::waveformstudio::poll {} {
     variable files

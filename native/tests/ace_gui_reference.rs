@@ -43,6 +43,17 @@ if {$env(ACE_SUITE) eq "typed_panels"} {
     event generate $c <MouseWheel> -x 240 -y 100 -delta 120
     update
     if {[sx_get_x_range $p] eq $before} {error "wheel zoom did not change model"}
+    set ::redraws 0
+    proc countRedraw {args} {incr ::redraws}
+    trace add execution ::waveformstudio::refresh enter countRedraw
+    lassign [sx_get_x_range $p] lo hi
+    for {set i 0} {$i<41} {incr i} {
+        event generate $c <MouseWheel> -x 240 -y 100 -delta [expr {$i%2 ? -120 : 120}]
+    }
+    update idletasks
+    trace remove execution ::waveformstudio::refresh enter countRedraw
+    lassign [lindex $::waveformstudio::rendered($p) 4] a b
+    if {$::redraws != 1 || abs(($b-$a)/($hi-$lo)-0.8)>1e-6} {error "wheel burst lost input or redrew intermediate frames"}
 }
 if {$env(ACE_SUITE) eq "view_sessions"} {
     sx_update_wv [sx_current_wv]
