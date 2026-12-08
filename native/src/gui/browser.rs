@@ -362,7 +362,7 @@ impl App {
                                     if ui
                                         .selectable_label(
                                             p.highlight == Some(id),
-                                            crate::browser::leaf_name(&name).as_ref(),
+                                            p.run.hierarchy.leaf_name(&name).as_ref(),
                                         )
                                         .clicked()
                                     {
@@ -384,7 +384,7 @@ impl App {
                                     self.anchor = Some(id);
                                 }
                                 let response = ui.add(
-                                    egui::Button::new(crate::browser::leaf_name(&name).as_ref())
+                                    egui::Button::new(p.run.hierarchy.leaf_name(&name).as_ref())
                                         .selected(self.highlighted.contains(&id))
                                         .frame(false)
                                         .sense(egui::Sense::click_and_drag()),

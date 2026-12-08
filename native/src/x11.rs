@@ -92,7 +92,7 @@ struct Plot {
     radix: Radix,
 }
 impl Plot {
-    fn new(data: impl Into<Arc<Dataset>>, path: Option<PathBuf>) -> Self {
+    fn new(data: impl Into<Arc<Dataset>>, path: Option<PathBuf>, grouped: bool) -> Self {
         let data = data.into();
         let min = data
             .signals
@@ -111,7 +111,11 @@ impl Plot {
         } else {
             [min, min + 1.]
         };
-        let hierarchy = Arc::new(crate::browser::Hierarchy::new(&data.signals));
+        let hierarchy = Arc::new(if grouped {
+            crate::browser::Hierarchy::grouped(&data.signals)
+        } else {
+            crate::browser::Hierarchy::new(&data.signals)
+        });
         let stamp = path.as_deref().and_then(crate::browser::FileStamp::read);
         Self::new_view(data, path, stamp, hierarchy, full)
     }
@@ -382,7 +386,9 @@ impl Viewer {
             let mut plots = Vec::with_capacity(datasets.len());
             let mut roots = std::collections::HashMap::new();
             for (tab, ds) in state.tabs.into_iter().zip(datasets) {
-                let mut p = Plot::new(ds, tab.source);
+                let grouped = tab.derivation.is_none()
+                    && (tab.group_view.is_some() || !tab.group_lanes.is_empty());
+                let mut p = Plot::new(ds, tab.source, grouped);
                 p.source_id = *roots.entry(Arc::as_ptr(&p.data)).or_insert(p.source_id);
                 p.shown = tab
                     .shown
@@ -419,8 +425,10 @@ impl Viewer {
                 return Err("文件没有波形数据集".into());
             }
             self.active = self.plots.len();
-            self.plots
-                .extend(more.into_iter().map(|d| Plot::new(d, Some(path.clone()))));
+            self.plots.extend(
+                more.into_iter()
+                    .map(|d| Plot::new(d, Some(path.clone()), false)),
+            );
         }
         Ok(())
     }
@@ -438,7 +446,7 @@ impl Viewer {
             signal: p.data.signals[index].name.clone(),
             op: op.clone(),
         });
-        let mut plot = Plot::new(result, p.path.clone());
+        let mut plot = Plot::new(result, p.path.clone(), false);
         if matches!(op, Transform::Eye(_)) {
             plot.shown = (0..plot.data.signals.len()).collect();
             plot.overlay = true;
@@ -543,7 +551,7 @@ impl Viewer {
             p.data
                 .signals
                 .iter()
-                .map(|s| text(&crate::browser::leaf_name(&s.name)))
+                .map(|s| text(&p.hierarchy.leaf_name(&s.name)))
                 .collect::<Vec<_>>()
                 .join(" ")
         };
@@ -1501,7 +1509,9 @@ pub fn run(paths: Vec<PathBuf>) -> Result<(), String> {
         viewer.open(&path)?;
     }
     if viewer.plots.is_empty() {
-        viewer.plots.push(Plot::new(crate::demo::dataset(), None));
+        viewer
+            .plots
+            .push(Plot::new(crate::demo::dataset(), None, false));
         viewer.startup_demo = Some(viewer.plots[0].browser_id);
     }
     let mut script = tempfile::Builder::new()

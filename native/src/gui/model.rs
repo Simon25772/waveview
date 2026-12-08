@@ -25,18 +25,23 @@ pub struct Run {
 impl Run {
     pub fn new(data: Dataset, source: Option<PathBuf>) -> Arc<Self> {
         let stamp = source.as_deref().and_then(crate::browser::FileStamp::read);
-        Self::shared(Arc::new(data), source, None, stamp)
+        Self::shared(Arc::new(data), source, None, stamp, false)
     }
     pub fn shared(
         data: Arc<Dataset>,
         source: Option<PathBuf>,
         derivation: Option<session::Derivation>,
         source_stamp: Option<crate::browser::FileStamp>,
+        grouped: bool,
     ) -> Arc<Self> {
         let mut lo = f64::INFINITY;
         let mut hi = f64::NEG_INFINITY;
         let mut first_positive = f64::INFINITY;
-        let hierarchy = crate::browser::Hierarchy::new(&data.signals);
+        let hierarchy = if grouped {
+            crate::browser::Hierarchy::grouped(&data.signals)
+        } else {
+            crate::browser::Hierarchy::new(&data.signals)
+        };
         let mut logic_widths = Vec::new();
         let mut names = Vec::new();
         for s in &data.signals {
@@ -300,7 +305,7 @@ pub fn load_file(p: &Path) -> Result<Vec<Arc<Run>>, String> {
     }
     Ok(session::named_datasets(datasets)
         .into_iter()
-        .map(|d| Run::shared(Arc::new(d), Some(path.clone()), None, stamp.clone()))
+        .map(|d| Run::shared(Arc::new(d), Some(path.clone()), None, stamp.clone(), false))
         .collect())
 }
 
@@ -320,7 +325,9 @@ pub fn load_session(
     let mut indexed = HashMap::new();
     let mut pages = vec![];
     for (d, tab) in data.into_iter().zip(&state.tabs) {
-        let key = Arc::as_ptr(&d) as usize;
+        let grouped =
+            tab.derivation.is_none() && (tab.group_view.is_some() || !tab.group_lanes.is_empty());
+        let key = (Arc::as_ptr(&d) as usize, grouped);
         let run = indexed
             .entry(key)
             .or_insert_with(|| {
@@ -329,7 +336,13 @@ pub fn load_session(
                     let stamp = crate::browser::FileStamp::read(path)?;
                     (std::fs::metadata(path).ok()?.modified().ok()? < started).then_some(stamp)
                 });
-                Run::shared(d, tab.source.clone(), tab.derivation.clone(), stamp)
+                Run::shared(
+                    d,
+                    tab.source.clone(),
+                    tab.derivation.clone(),
+                    stamp,
+                    grouped,
+                )
             })
             .clone();
         pages.push(Page::restore(run, tab));

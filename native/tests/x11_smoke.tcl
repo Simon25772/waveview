@@ -497,7 +497,14 @@ set result [catch {
     remote [list request workspace $embedded];filecopyready $embedded
     command open $embedded
     waitfor {expr {$overlay && [llength $shown]==3}}
-    remote {groupPanelLabels}
+    remote {
+        groupPanelLabels
+        set root [browserItem $browserFile 0]
+        set branch [.pane.left.tree children $root]
+        if {[llength $branch]!=1 || [.pane.left.tree item [lindex $branch 0] -text] ne "toplevel"} {error "Embedded group fabricated scopes from source paths"}
+    }
+    remote {request browse_scope $browserFile 1}
+    waitfor {expr {[llength $ids]==3 && $signalLabels eq $names && [string match {*v(in)*corner.raw*} [lindex [.pane.left.names get 0 end] 1]]}}
     command open $groupSession
     waitfor {expr {$overlay && [llength $shown]==3 && [string match {(1)*reference.raw*} [.pane.left.tree item [browserItem 0 0] -text]]}}
     remote {

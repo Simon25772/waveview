@@ -339,7 +339,9 @@ impl Plot {
 
     fn update_data(&mut self, data: std::sync::Arc<crate::io::Dataset>, removed: &mut Vec<String>) {
         let was_full = self.range == self.full;
-        let mut new = Plot::new(data, self.path.clone());
+        let grouped = self.derivation.is_none()
+            && (self.group_view.is_some() || !self.group_lanes.is_empty());
+        let mut new = Plot::new(data, self.path.clone(), grouped);
         let mapped = crate::browser::SignalLookup::new(&new.data).map(&self.data, &self.shown);
         removed.extend(
             self.shown

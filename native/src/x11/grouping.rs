@@ -53,7 +53,7 @@ impl Viewer {
         let mut ids = String::new();
         for s in &source.data.signals {
             write!(names, " {}", text(&s.name)).unwrap();
-            write!(labels, " {}", text(&crate::browser::leaf_name(&s.name))).unwrap();
+            write!(labels, " {}", text(&source.hierarchy.leaf_name(&s.name))).unwrap();
             write!(
                 ids,
                 " {}",
@@ -230,7 +230,7 @@ impl Viewer {
     }
 
     fn build_comparison(&self, view: GroupView) -> Result<Plot, String> {
-        let mut plot = Plot::new(self.group_data(&view)?, None);
+        let mut plot = Plot::new(self.group_data(&view)?, None, true);
         plot.shown = (0..plot.data.signals.len()).collect();
         plot.overlay = true;
         plot.group_lanes = view.lanes(&plot.data);

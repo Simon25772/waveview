@@ -27,7 +27,7 @@ impl PlotRequest {
             .view
             .build(&runs.iter().map(|r| r.data.clone()).collect::<Vec<_>>())
             .map(|data| {
-                let mut page = Page::new(Run::new(data, None));
+                let mut page = Page::new(Run::shared(Arc::new(data), None, None, None, true));
                 page.shown = (0..page.run.data.signals.len()).collect();
                 page.set_group_view(self.view);
                 page.overlay = true;

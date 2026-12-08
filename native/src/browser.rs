@@ -26,6 +26,7 @@ pub struct Hierarchy {
     /// Depth-first order. Every subtree occupies the half-open range id..end.
     pub scopes: Vec<Scope>,
     count: usize,
+    grouped: bool,
 }
 
 fn signal_path(name: &str) -> &str {
@@ -51,13 +52,63 @@ pub fn leaf_name(name: &str) -> Cow<'_, str> {
     }
 }
 
+// Only synthesized comparison traces carry a trailing " (source)" label.
+fn comparison_signal(name: &str) -> &str {
+    let Some(body) = name.strip_suffix(')') else {
+        return name;
+    };
+    let mut depth = 1;
+    for (i, ch) in body.char_indices().rev() {
+        match ch {
+            ')' => depth += 1,
+            '(' => {
+                depth -= 1;
+                if depth == 0 {
+                    if let Some(base) = body[..i].strip_suffix(' ') {
+                        return base;
+                    }
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    // A file name can legally contain unmatched parentheses.
+    name.split_once(" (").map_or(name, |(base, _)| base)
+}
+
 impl Hierarchy {
     pub fn new(signals: &[Signal]) -> Self {
+        Self::build(signals, false)
+    }
+
+    pub fn grouped(signals: &[Signal]) -> Self {
+        Self::build(signals, true)
+    }
+
+    pub fn leaf_name<'a>(&self, name: &'a str) -> Cow<'a, str> {
+        if !self.grouped {
+            return leaf_name(name);
+        }
+        let base = comparison_signal(name);
+        let short = leaf_name(base);
+        if short == base {
+            Cow::Borrowed(name)
+        } else {
+            Cow::Owned(format!("{short}{}", &name[base.len()..]))
+        }
+    }
+
+    fn build(signals: &[Signal], grouped: bool) -> Self {
         let mut nodes = vec![Scope::default()];
         let mut lookup = HashMap::new();
         let mut owners = Vec::with_capacity(signals.len());
         for signal in signals {
-            let path = signal_path(&signal.name);
+            let path = signal_path(if grouped {
+                comparison_signal(&signal.name)
+            } else {
+                &signal.name
+            });
             let mut parts = path.split(['.', '/']).filter(|s| !s.is_empty()).peekable();
             let mut parent = 0;
             while let Some(part) = parts.next() {
@@ -126,7 +177,11 @@ impl Hierarchy {
         for (i, owner) in owners.into_iter().enumerate() {
             scopes[ids[owner]].signals.push(i);
         }
-        Self { scopes, count }
+        Self {
+            scopes,
+            count,
+            grouped,
+        }
     }
 
     pub fn dragged_signals(&self, scope: usize) -> impl Iterator<Item = usize> + '_ {
@@ -532,6 +587,42 @@ mod tests {
                 format!("{id}: {}", std::path::absolute(target).unwrap().display())
             );
         }
+    }
+
+    #[test]
+    fn comparison_tree_uses_only_the_original_signal_path() {
+        let names = [
+            "v(in) (corner.v2.raw)",
+            "v(top.amp.out) (/runs/corner (slow).raw)",
+            "top/bus.data (run(42).vcd)",
+            "i(top.amp.bias) (file)with).raw)",
+        ];
+        let signals: Vec<_> = names
+            .iter()
+            .map(|&name| Signal {
+                name: name.into(),
+                x: vec![0.].into(),
+                y: Values::Analog(vec![1.].into()),
+            })
+            .collect();
+        let tree = Hierarchy::grouped(&signals);
+        assert_eq!(
+            tree.scopes
+                .iter()
+                .map(|s| s.label.as_str())
+                .collect::<Vec<_>>(),
+            ["", "top", "amp", "bus", "toplevel"]
+        );
+        assert_eq!(tree.scopes[2].signals, [1, 3]);
+        assert_eq!(tree.scopes[3].signals, [2]);
+        assert_eq!(tree.scopes[4].signals, [0]);
+        assert_eq!(tree.leaf_name(names[0]), names[0]);
+        assert_eq!(tree.leaf_name(names[1]), "v(out) (/runs/corner (slow).raw)");
+        assert_eq!(tree.leaf_name(names[2]), "data (run(42).vcd)");
+        assert_eq!(tree.leaf_name(names[3]), "i(bias) (file)with).raw)");
+        let plain = Hierarchy::new(&signals);
+        assert_eq!(plain.leaf_name(names[1]), leaf_name(names[1]));
+        assert!(plain.scopes.iter().any(|s| s.label.contains("corner")));
     }
 
     #[test]

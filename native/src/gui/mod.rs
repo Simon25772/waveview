@@ -165,7 +165,12 @@ fn process(job: Job) -> Result<Event, String> {
                         .and_then(|p| stamps.get(p))
                         .cloned()
                         .flatten();
-                    (old, Run::shared(data, tab.source, tab.derivation, stamp))
+                    let grouped = tab.derivation.is_none()
+                        && (tab.group_view.is_some() || !tab.group_lanes.is_empty());
+                    (
+                        old,
+                        Run::shared(data, tab.source, tab.derivation, stamp, grouped),
+                    )
                 })
                 .collect();
             Ok(Event::Refreshed(runs))
@@ -192,6 +197,7 @@ fn process(job: Job) -> Result<Event, String> {
                 base.source.clone(),
                 Some(provenance),
                 base.source_stamp.clone(),
+                false,
             ));
             if eye {
                 page.shown = (0..page.run.data.signals.len()).collect();

@@ -828,6 +828,19 @@ fn file_group_dialog_compares_real_files_and_restores_grouped_curves() {
     let (idx, embedded, _, _) = load_session(&portable).unwrap();
     assert!(embedded[idx].overlay);
     assert_eq!(embedded[idx].group_lanes, [(0, 0), (0, 1)]);
+    let hierarchy = &embedded[idx].run.hierarchy;
+    assert_eq!(
+        hierarchy
+            .scopes
+            .iter()
+            .map(|s| s.label.as_str())
+            .collect::<Vec<_>>(),
+        ["", "toplevel"]
+    );
+    assert_eq!(hierarchy.scopes[1].signals, [0, 1]);
+    for s in &embedded[idx].run.data.signals {
+        assert_eq!(hierarchy.leaf_name(&s.name), s.name);
+    }
 
     let at = ui
         .label_positions("v(in)")
